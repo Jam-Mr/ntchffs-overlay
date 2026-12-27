@@ -38,6 +38,12 @@ The built DLL appears in build_x64/RelWithDebInfo. The runtime data is in data/.
 
 The win11-stable branch represents the known-good design baseline. Functional fixes should be developed and tested in separate branches before integration. Do not commit build caches, private OBS settings, personal media, or credentials.
 
+## Credits
+
+- **notch4ff4** — original author and upstream maintainer.
+- **Jam-Mr** — Windows 11 edition maintainer.
+- **Pasha (OpenAI)** — AI assistant contributing to design, implementation, testing and documentation.
+
 Original project and credits: https://github.com/notch4ff4/ntchffs-overlay
 
 Licensed under GNU GPL v2 or later; see the source notices and LICENSE.
