@@ -98,8 +98,8 @@ LRESULT CALLBACK OverlayWindowManager::WindowProc(HWND hwnd, UINT msg, WPARAM wP
 		if (manager->m_allowActivate) {
 			manager->ForceForeground();
 		}
-		int x = LOWORD(lParam);
-		int y = HIWORD(lParam);
+		int x = GET_X_LPARAM(lParam);
+		int y = GET_Y_LPARAM(lParam);
 		if (manager->m_mouseDownHandler) {
 			manager->m_mouseDownHandler(x, y, manager->m_mouseDownUserData);
 		}
@@ -110,8 +110,8 @@ LRESULT CALLBACK OverlayWindowManager::WindowProc(HWND hwnd, UINT msg, WPARAM wP
 	}
 
 	case WM_LBUTTONUP: {
-		int x = LOWORD(lParam);
-		int y = HIWORD(lParam);
+		int x = GET_X_LPARAM(lParam);
+		int y = GET_Y_LPARAM(lParam);
 		if (manager->m_mouseUpHandler) {
 			manager->m_mouseUpHandler(x, y, manager->m_mouseUpUserData);
 		}
@@ -122,8 +122,8 @@ LRESULT CALLBACK OverlayWindowManager::WindowProc(HWND hwnd, UINT msg, WPARAM wP
 		if (manager->m_allowActivate) {
 			manager->ForceForeground();
 		}
-		int x = LOWORD(lParam);
-		int y = HIWORD(lParam);
+		int x = GET_X_LPARAM(lParam);
+		int y = GET_Y_LPARAM(lParam);
 		if (manager->m_rightClickHandler) {
 			manager->m_rightClickHandler(x, y, manager->m_rightClickUserData);
 		}
@@ -131,8 +131,8 @@ LRESULT CALLBACK OverlayWindowManager::WindowProc(HWND hwnd, UINT msg, WPARAM wP
 	}
 	
 	case WM_MOUSEMOVE: {
-		int x = LOWORD(lParam);
-		int y = HIWORD(lParam);
+		int x = GET_X_LPARAM(lParam);
+		int y = GET_Y_LPARAM(lParam);
 		if (manager->m_mouseMoveHandler) {
 			manager->m_mouseMoveHandler(x, y, manager->m_mouseMoveUserData);
 		}
@@ -155,6 +155,13 @@ LRESULT CALLBACK OverlayWindowManager::WindowProc(HWND hwnd, UINT msg, WPARAM wP
 			manager->m_mouseLeaveHandler(manager->m_mouseLeaveUserData);
 		}
 		return 0;
+	}
+
+	case WM_CAPTURECHANGED:
+	case WM_CANCELMODE: {
+		if (manager->m_mouseCaptureLostHandler)
+			manager->m_mouseCaptureLostHandler(manager->m_mouseCaptureLostUserData);
+		return DefWindowProc(hwnd, msg, wParam, lParam);
 	}
 
 	case WM_MOUSEWHEEL: {

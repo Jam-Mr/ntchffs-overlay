@@ -541,6 +541,21 @@ bool OverlayRenderer::Initialize(HINSTANCE hInstance)
 		},
 		this);
 
+	m_windowManager.SetWheelHandler(
+		[](int delta, int x, int y, void *userData) {
+			auto *renderer = static_cast<OverlayRenderer *>(userData);
+			if (renderer)
+				renderer->HandleWheel(delta, x, y);
+		},
+		this);
+	m_windowManager.SetMouseCaptureLostHandler(
+		[](void *userData) {
+			auto *renderer = static_cast<OverlayRenderer *>(userData);
+			if (renderer)
+				renderer->EndGalleryVolumeDrag();
+		},
+		this);
+
 	obs_log(LOG_INFO, "OverlayRenderer initialized successfully");
 	return true;
 }
@@ -677,7 +692,7 @@ void OverlayRenderer::CreateDeviceResources()
 	}
 
 	// Theme: bg #141419, accent (user-selectable), border #3a3a45
-	D2D1_COLOR_F bgColor = D2D1::ColorF(20.0f / 255.0f, 20.0f / 255.0f, 25.0f / 255.0f, 1.0f);
+	D2D1_COLOR_F bgColor = D2D1::ColorF(0x202020, 1.0f);
 	target->CreateSolidColorBrush(bgColor, &m_backgroundBrush);
 
 	D2D1_COLOR_F textColor = D2D1::ColorF(1.0f, 1.0f, 1.0f);
@@ -686,24 +701,24 @@ void OverlayRenderer::CreateDeviceResources()
 	D2D1_COLOR_F activeColor = AccentColor();
 	target->CreateSolidColorBrush(activeColor, &m_activeBrush);
 
-	D2D1_COLOR_F borderColor = D2D1::ColorF(58.0f / 255.0f, 58.0f / 255.0f, 69.0f / 255.0f, 1.0f);
+	D2D1_COLOR_F borderColor = D2D1::ColorF(0x515151, 1.0f);
 	target->CreateSolidColorBrush(borderColor, &m_borderBrush);
 
 	target->CreateSolidColorBrush(activeColor, &m_statsTitleBrush);
 
-	m_writeFactory->CreateTextFormat(L"Segoe UI", NULL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+	m_writeFactory->CreateTextFormat(L"Segoe UI Variable Text", NULL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
 					 DWRITE_FONT_STRETCH_NORMAL, 13.0f, L"", &m_statusTextFormat);
 
-	m_writeFactory->CreateTextFormat(L"Segoe UI", NULL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+	m_writeFactory->CreateTextFormat(L"Segoe UI Variable Text", NULL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
 					 DWRITE_FONT_STRETCH_NORMAL, 10.0f, L"", &m_buttonTextFormat);
 
-	m_writeFactory->CreateTextFormat(L"Segoe UI", NULL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+	m_writeFactory->CreateTextFormat(L"Segoe UI Variable Text", NULL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
 					 DWRITE_FONT_STRETCH_NORMAL, 11.0f, L"", &m_replayActiveTextFormat);
 
-	m_writeFactory->CreateTextFormat(L"Segoe UI", NULL, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL,
+	m_writeFactory->CreateTextFormat(L"Segoe UI Variable Text", NULL, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL,
 					 DWRITE_FONT_STRETCH_NORMAL, 12.0f, L"", &m_statsTitleFormat);
 
-	m_writeFactory->CreateTextFormat(L"Segoe UI", NULL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+	m_writeFactory->CreateTextFormat(L"Segoe UI Variable Text", NULL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
 					 DWRITE_FONT_STRETCH_NORMAL, 11.0f, L"", &m_statsValueFormat);
 
 	if (m_statusTextFormat) {
@@ -857,6 +872,7 @@ void OverlayRenderer::Show()
 
 void OverlayRenderer::Hide()
 {
+	EndGalleryVolumeDrag();
 	if (m_returnHomeOnHide) {
 		if (m_settingsOpen)
 			CloseSettings();
@@ -1185,50 +1201,33 @@ void OverlayRenderer::RenderMainOverlay()
 	if (!m_bitmapRenderTarget)
 		return;
 	const float overlayAlpha = m_overlayBackgroundAlpha;
-	DrawRoundedRectangle(m_layout.mainOverlayRect, 16.0f,
-			     D2D1::ColorF(20.0f / 255.0f, 20.0f / 255.0f, 25.0f / 255.0f, overlayAlpha));
-	// Border improves readability when the panel is semi-transparent.
-	if (overlayAlpha < 1.0f) {
-		DrawRoundedRectangleBorder(m_layout.mainOverlayRect, 16.0f, 1.0f,
-					   D2D1::ColorF(58.0f / 255.0f, 58.0f / 255.0f, 69.0f / 255.0f, 0.6f));
-	}
+	DrawRoundedRectangle(m_layout.mainOverlayRect, 12.0f * UiScale(),
+			     D2D1::ColorF(0x202020, overlayAlpha));
+	// A fine Fluent-style outline stays visible on both opaque and translucent surfaces.
+	DrawRoundedRectangleBorder(m_layout.mainOverlayRect, 12.0f * UiScale(), 1.0f,
+				   D2D1::ColorF(0x777777, 0.36f * overlayAlpha));
 }
 
 void OverlayRenderer::RenderSettingsContainer()
 {
-	if (m_layout.settingsRect.right <= 0) {
+	if (m_layout.settingsRect.right <= 0)
 		return;
-	}
-	const D2D1_COLOR_F hoverColor = AccentHover();
-	const D2D1_COLOR_F hoverBgColor = AccentHover(0.35f);
-
-	DrawRoundedRectangle(m_layout.settingsRect, 10.0f,
-			     D2D1::ColorF(20.0f / 255.0f, 20.0f / 255.0f, 25.0f / 255.0f, 1.0f));
-
-	DrawRoundedRectangleBorder(m_layout.settingsRect, 10.0f, 1.0f,
-				   D2D1::ColorF(58.0f / 255.0f, 58.0f / 255.0f, 69.0f / 255.0f, 1.0f));
-
-	RECT settingsIconRect = m_layout.settingsButtonRect;
-	const bool hoverSettings = (m_hoverTarget == HoverTarget::SettingsButton);
-	if (hoverSettings) {
-		DrawRoundedRectangle(settingsIconRect, 6.0f, hoverBgColor);
-	}
-	{
-		D2D1_COLOR_F iconColor = hoverSettings ? hoverColor : D2D1::ColorF(0.78f, 0.78f, 0.78f);
-		DrawGalleryIcon(settingsIconRect, 10, &iconColor);
-	}
-
-	RECT statsIconRect = m_layout.statsButtonRect;
-	const bool hoverStats = (m_hoverTarget == HoverTarget::StatsButton);
-	if (hoverStats && !m_state.statsVisible) {
-		DrawRoundedRectangle(statsIconRect, 6.0f, hoverBgColor);
-	}
-	{
-		D2D1_COLOR_F iconColor = m_state.statsVisible
-						 ? hoverColor
-						 : (hoverStats ? hoverColor : D2D1::ColorF(0.78f, 0.78f, 0.78f));
-		DrawGalleryIcon(statsIconRect, 11, &iconColor);
-	}
+	const auto drawTile = [&](const RECT &r, int icon, bool hover, bool active) {
+		const float alpha = m_overlayBackgroundAlpha;
+		DrawRoundedRectangle(r, 8.0f * UiScale(),
+				     active ? AccentSelected(alpha * 0.8f)
+					    : D2D1::ColorF(0xFFFFFF, (hover ? 0.11f : 0.055f) * alpha));
+		DrawRoundedRectangleBorder(r, 8.0f * UiScale(), UiScale(),
+					   active ? AccentColor() : D2D1::ColorF(0xFFFFFF, 0.08f * alpha));
+		const int half = UiPx(13);
+		const LONG cx = (r.left + r.right) / 2;
+		const LONG cy = (r.top + r.bottom) / 2;
+		const RECT iconRect = {cx - half, cy - half, cx + half, cy + half};
+		const auto tint = active || hover ? AccentColor() : D2D1::ColorF(0xECECEC);
+		DrawGalleryIcon(iconRect, icon, &tint);
+	};
+	drawTile(m_layout.statsButtonRect, 11, m_hoverTarget == HoverTarget::StatsButton, m_state.statsVisible);
+	drawTile(m_layout.settingsButtonRect, 10, m_hoverTarget == HoverTarget::SettingsButton, false);
 }
 
 void OverlayRenderer::RenderStatsContainer()
@@ -1238,10 +1237,10 @@ void OverlayRenderer::RenderStatsContainer()
 	}
 
 	DrawRoundedRectangle(m_layout.statsRect, 12.0f,
-			     D2D1::ColorF(20.0f / 255.0f, 20.0f / 255.0f, 25.0f / 255.0f, 1.0f));
+			     D2D1::ColorF(0x202020, 1.0f));
 
 	DrawRoundedRectangleBorder(m_layout.statsRect, 12.0f, 1.0f,
-				   D2D1::ColorF(58.0f / 255.0f, 58.0f / 255.0f, 69.0f / 255.0f, 1.0f));
+				   D2D1::ColorF(0x515151, 1.0f));
 
 	int padding = UiPx(10);
 	int lineHeight = UiPx(16);
@@ -1277,47 +1276,41 @@ void OverlayRenderer::RenderPanels()
 {
 	RECT recRect = m_layout.recordingPanelRect;
 	const bool hoverRecording = (m_hoverTarget == HoverTarget::RecordingPanel);
-	const D2D1_COLOR_F hoverColor = AccentHover();
+	const float tileAlpha = m_overlayBackgroundAlpha;
+	DrawRoundedRectangle(recRect, 8.0f * UiScale(),
+			     m_state.recordingActive ? AccentSelected(0.85f * tileAlpha) : D2D1::ColorF(0xFFFFFF, (hoverRecording ? 0.11f : 0.055f) * tileAlpha));
+	DrawRoundedRectangleBorder(recRect, 8.0f * UiScale(), 1.0f,
+				   D2D1::ColorF(0xFFFFFF, 0.08f * tileAlpha));
 
-	float centerX = (recRect.left + recRect.right) / 2.0f;
-	float centerY = recRect.top + 30.0f * UiScale();
-	float radius = 18.0f * UiScale();
-
-	D2D1_ELLIPSE ellipse = D2D1::Ellipse(D2D1::Point2F(centerX, centerY), radius, radius);
-
+	const float centerX = static_cast<float>(recRect.left + UiPx(26));
+	const float centerY = (recRect.top + recRect.bottom) / 2.0f;
+	const float radius = 10.0f * UiScale();
 	ID2D1RenderTarget *target = m_bitmapRenderTarget ? m_bitmapRenderTarget : m_renderTarget;
-	if (m_state.recordingActive || hoverRecording) {
-		target->FillEllipse(ellipse, m_activeBrush);
-	} else {
-		// RenderText may leave m_textBrush tinted; reset before drawing the idle dot.
-		m_textBrush->SetColor(D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f));
-		target->FillEllipse(ellipse, m_textBrush);
-	}
-
-	RECT statusRect = {recRect.left, (int)(centerY + radius + 10.0f * UiScale()), recRect.right, recRect.bottom};
-	std::wstring statusText = m_state.recordingActive ? overlay::util::ModuleTextW("Recording")
-							  : overlay::util::ModuleTextW("NotRecording");
-	D2D1_COLOR_F statusColor = (m_state.recordingActive || hoverRecording)
-					   ? (m_state.recordingActive ? AccentColor() : hoverColor)
-					   : D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f);
-	RenderText(statusText, statusRect, 13.0f * FontScale(), DWRITE_FONT_WEIGHT_NORMAL, statusColor);
-
-	if (m_state.recordingActive || hoverRecording) {
-		const int borderPad = UiPx(3);
-		RECT borderRect = {recRect.left - borderPad, recRect.top - borderPad, recRect.right + borderPad,
-				   recRect.bottom + borderPad};
-		DrawRoundedRectangleBorder(borderRect, 10.0f * UiScale(), 3.0f * UiScale(), AccentColor());
-	}
-
+	const auto recordingColor = m_state.recordingActive ? AccentColor() : D2D1::ColorF(0xECECEC);
+	m_textBrush->SetColor(recordingColor);
+	target->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(centerX, centerY), radius, radius), m_textBrush,
+			    2.0f * UiScale());
+	target->FillEllipse(D2D1::Ellipse(D2D1::Point2F(centerX, centerY), radius * 0.42f, radius * 0.42f),
+			    m_textBrush);
+	RECT statusRect = {recRect.left + UiPx(46), recRect.top, recRect.right - UiPx(8), recRect.bottom};
+	const std::wstring statusText = m_state.recordingActive ? overlay::util::ModuleTextW("Recording")
+							       : overlay::util::ModuleTextW("NotRecording");
+	RenderText(statusText, statusRect, 14.0f * FontScale(), DWRITE_FONT_WEIGHT_SEMI_BOLD, recordingColor,
+		   DWRITE_TEXT_ALIGNMENT_LEADING);
+	if (m_state.recordingActive)
+		DrawRoundedRectangleBorder(recRect, 8.0f * UiScale(), 1.0f * UiScale(), AccentColor());
 	RECT repRect = m_layout.replayPanelRect;
 	const bool hoverReplay = (m_hoverTarget == HoverTarget::ReplayPanel);
-	const D2D1_COLOR_F hoverReplayColor = AccentHover();
+	DrawRoundedRectangle(repRect, 8.0f * UiScale(),
+			     m_state.replayActive ? AccentSelected(0.85f * tileAlpha) : D2D1::ColorF(0xFFFFFF, (hoverReplay ? 0.11f : 0.055f) * tileAlpha));
+	DrawRoundedRectangleBorder(repRect, 8.0f * UiScale(), 1.0f,
+				   D2D1::ColorF(0xFFFFFF, 0.08f * tileAlpha));
 
 	if (m_state.replayActive) {
 		const int borderPad = UiPx(3);
 		RECT borderRect = {repRect.left - borderPad, repRect.top - borderPad, repRect.right + borderPad,
 				   repRect.bottom + borderPad};
-		DrawRoundedRectangleBorder(borderRect, 10.0f * UiScale(), 3.0f * UiScale(), AccentColor());
+		DrawRoundedRectangleBorder(borderRect, 10.0f * UiScale(), 1.5f * UiScale(), AccentColor());
 
 		const int inset = UiPx(5);
 		ID2D1RenderTarget *target = m_bitmapRenderTarget ? m_bitmapRenderTarget : m_renderTarget;
@@ -1436,35 +1429,31 @@ void OverlayRenderer::RenderPanels()
 		m_replayClipOptionRects.clear();
 		m_replayClipOptionSeconds.clear();
 		m_replayClipOptionEnabled.clear();
-		float centerX = (repRect.left + repRect.right) / 2.0f;
-		float centerY = repRect.top + 30.0f * UiScale();
-		std::wstring replayIcon = L"⟲";
-		const int iconHalf = UiPx(20);
-		RECT iconRect = {(int)(centerX - iconHalf), (int)(centerY - iconHalf), (int)(centerX + iconHalf),
-				 (int)(centerY + iconHalf)};
-		RenderText(replayIcon, iconRect, 36.0f * FontScale(), DWRITE_FONT_WEIGHT_NORMAL,
-			   hoverReplay ? hoverReplayColor : D2D1::ColorF(1.0f, 1.0f, 1.0f));
-
-		RECT statusRect = {repRect.left, (int)(centerY + 20.0f * UiScale()), repRect.right, repRect.bottom};
-		RenderText(overlay::util::ModuleTextW("Off"), statusRect, 13.0f * FontScale(), DWRITE_FONT_WEIGHT_NORMAL,
-			   hoverReplay ? hoverReplayColor : D2D1::ColorF(1.0f, 1.0f, 1.0f));
+		const float cx = static_cast<float>(repRect.left + UiPx(26));
+		const float cy = (repRect.top + repRect.bottom) / 2.0f;
+		const float radius = 10.0f * UiScale();
+		const auto tint = hoverReplay ? AccentColor() : D2D1::ColorF(0xECECEC);
+		m_textBrush->SetColor(tint);
+		// Clock / circular arrow, drawn in Direct2D so it needs no new bitmap resource.
+		target->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), radius, radius), m_textBrush,
+				    1.8f * UiScale());
+		target->DrawLine(D2D1::Point2F(cx, cy - radius * 0.56f), D2D1::Point2F(cx, cy),
+				 m_textBrush, 1.8f * UiScale());
+		target->DrawLine(D2D1::Point2F(cx, cy), D2D1::Point2F(cx + radius * 0.5f, cy + radius * 0.3f),
+				 m_textBrush, 1.8f * UiScale());
+		RECT label = {repRect.left + UiPx(46), repRect.top, repRect.right - UiPx(8), repRect.bottom};
+		RenderText(overlay::util::ModuleTextW("Replay"), label, 14.0f * FontScale(),
+			   DWRITE_FONT_WEIGHT_SEMI_BOLD, tint, DWRITE_TEXT_ALIGNMENT_LEADING);
 	}
 }
 
 void OverlayRenderer::RenderButtons()
 {
-	RECT folderRect = m_layout.recordFolderButtonRect;
+	const RECT folderRect = m_layout.recordFolderButtonRect;
 	const bool galleryAvailable = m_state.recordingPathConfigured;
-	const bool hoverFolder = galleryAvailable && (m_hoverTarget == HoverTarget::RecordFolderButton);
-	const D2D1_COLOR_F hoverColor = AccentHover();
-	const D2D1_COLOR_F disabledColor = D2D1::ColorF(0.45f, 0.45f, 0.45f, 1.0f);
-	const D2D1_COLOR_F folderColor =
-		!galleryAvailable ? disabledColor : (hoverFolder ? hoverColor : D2D1::ColorF(1.0f, 1.0f, 1.0f));
-	RenderText(overlay::util::ModuleTextW("Gallery"), folderRect, 10.0f * FontScale(), DWRITE_FONT_WEIGHT_NORMAL,
-		   folderColor);
-
-	RECT obsRect = m_layout.showOBSButtonRect;
-	const bool hoverShowObs = (m_hoverTarget == HoverTarget::ShowOBSButton);
+	const bool hoverFolder = galleryAvailable && m_hoverTarget == HoverTarget::RecordFolderButton;
+	const RECT obsRect = m_layout.showOBSButtonRect;
+	const bool hoverShowObs = m_hoverTarget == HoverTarget::ShowOBSButton;
 	bool obsVisible = false;
 #ifdef ENABLE_QT
 	if (QWidget *mainWindow = static_cast<QWidget *>(obs_frontend_get_main_window()))
@@ -1473,8 +1462,39 @@ void OverlayRenderer::RenderButtons()
 	if (HWND obsHwnd = (HWND)obs_frontend_get_main_window())
 		obsVisible = IsWindow(obsHwnd) && IsWindowVisible(obsHwnd) && !IsIconic(obsHwnd);
 #endif
-	RenderText(overlay::util::ModuleTextW(obsVisible ? "HideObs" : "ShowObs"), obsRect, 10.0f * FontScale(),
-		   DWRITE_FONT_WEIGHT_NORMAL, hoverShowObs ? hoverColor : D2D1::ColorF(1.0f, 1.0f, 1.0f));
+	ID2D1RenderTarget *target = m_bitmapRenderTarget ? m_bitmapRenderTarget : m_renderTarget;
+	const auto drawTile = [&](const RECT &r, const std::wstring &label, bool hover, bool enabled, bool gallery) {
+		const float alpha = m_overlayBackgroundAlpha;
+		const auto color = !enabled ? D2D1::ColorF(0x777777) : (hover ? AccentColor() : D2D1::ColorF(0xECECEC));
+		DrawRoundedRectangle(r, 8.0f * UiScale(), D2D1::ColorF(0xFFFFFF, (hover ? 0.11f : 0.055f) * alpha));
+		DrawRoundedRectangleBorder(r, 8.0f * UiScale(), UiScale(), D2D1::ColorF(0xFFFFFF, 0.08f * alpha));
+		const bool horizontal = m_orientation == OverlayOrientation::Horizontal;
+		const float cx = horizontal ? (r.left + r.right) / 2.0f : (float)(r.left + UiPx(26));
+		const float cy = horizontal ? (r.top + r.bottom) / 2.0f - UiPx(9) : (r.top + r.bottom) / 2.0f;
+		const float w = 24.0f * UiScale();
+		const float h = 19.0f * UiScale();
+		m_textBrush->SetColor(color);
+		target->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx - w / 2, cy - h / 2,
+			cx + w / 2, cy + h / 2), 4.0f * UiScale(), 4.0f * UiScale()), m_textBrush, 1.7f * UiScale());
+		if (gallery) {
+			target->DrawLine(D2D1::Point2F(cx - w * 0.12f, cy - h * 0.22f),
+					 D2D1::Point2F(cx + w * 0.22f, cy), m_textBrush, 1.7f * UiScale());
+			target->DrawLine(D2D1::Point2F(cx + w * 0.22f, cy),
+					 D2D1::Point2F(cx - w * 0.12f, cy + h * 0.22f), m_textBrush, 1.7f * UiScale());
+			target->DrawLine(D2D1::Point2F(cx - w * 0.12f, cy + h * 0.22f),
+					 D2D1::Point2F(cx - w * 0.12f, cy - h * 0.22f), m_textBrush, 1.7f * UiScale());
+		} else {
+			target->DrawLine(D2D1::Point2F(cx - w / 2, cy - h * 0.12f),
+					 D2D1::Point2F(cx + w / 2, cy - h * 0.12f), m_textBrush, 1.7f * UiScale());
+		}
+		const RECT textRect = horizontal
+			? RECT{r.left + UiPx(2), (LONG)(cy + h / 2 + UiPx(4)), r.right - UiPx(2), r.bottom - UiPx(4)}
+			: RECT{r.left + UiPx(46), r.top, r.right - UiPx(8), r.bottom};
+		RenderText(label, textRect, (horizontal ? 10.0f : 14.0f) * FontScale(), DWRITE_FONT_WEIGHT_SEMI_BOLD,
+			   color, horizontal ? DWRITE_TEXT_ALIGNMENT_CENTER : DWRITE_TEXT_ALIGNMENT_LEADING);
+	};
+	drawTile(folderRect, overlay::util::ModuleTextW("Gallery"), hoverFolder, galleryAvailable, true);
+	drawTile(obsRect, overlay::util::ModuleTextW(obsVisible ? "HideObs" : "ShowObs"), hoverShowObs, true, false);
 }
 
 void OverlayRenderer::RenderText(const std::wstring &text, const RECT &rect, float fontSize, DWRITE_FONT_WEIGHT weight,
@@ -1506,7 +1526,7 @@ void OverlayRenderer::RenderText(const std::wstring &text, const RECT &rect, flo
 		   alignment == DWRITE_TEXT_ALIGNMENT_LEADING) {
 		textFormat = m_statsValueFormat;
 	} else {
-		m_writeFactory->CreateTextFormat(L"Segoe UI", NULL, weight, DWRITE_FONT_STYLE_NORMAL,
+		m_writeFactory->CreateTextFormat(L"Segoe UI Variable Text", NULL, weight, DWRITE_FONT_STYLE_NORMAL,
 						 DWRITE_FONT_STRETCH_NORMAL, fontSize, L"", &textFormat);
 		if (textFormat) {
 			textFormat->SetTextAlignment(alignment);
@@ -1634,8 +1654,8 @@ void OverlayRenderer::DrawIndicatorPreview(int slot, const RECT &rect)
 	if (!target || !m_textBrush || slot < 0 || slot >= INDICATOR_CUSTOM_SLOT_COUNT)
 		return;
 
-	DrawRoundedRectangle(rect, 6.0f, D2D1::ColorF(0.12f, 0.12f, 0.15f, 1.0f));
-	DrawRoundedRectangleBorder(rect, 6.0f, 1.0f, D2D1::ColorF(58.0f / 255.0f, 58.0f / 255.0f, 69.0f / 255.0f, 1.0f));
+	DrawRoundedRectangle(rect, 6.0f, D2D1::ColorF(0x242424, 1.0f));
+	DrawRoundedRectangleBorder(rect, 6.0f, 1.0f, D2D1::ColorF(0x515151, 1.0f));
 
 	const int pad = 4;
 	RECT iconRect = {rect.left + pad, rect.top + pad, rect.right - pad, rect.bottom - pad};
@@ -3373,6 +3393,8 @@ void OverlayRenderer::OpenGalleryFile(const std::wstring &filePath)
 
 void OverlayRenderer::CloseGallery()
 {
+	EndGalleryVolumeDrag();
+	m_galleryVolumeWheelRemainder = 0;
 	m_galleryOpen = false;
 	m_galleryFullscreen = false;
 	m_galleryExportSubmenuOpen = false;
@@ -3695,9 +3717,9 @@ void OverlayRenderer::RenderGallery()
 				 m_galleryListRect.bottom - 10};
 
 	DrawRoundedRectangle(clientRect, 14.0f,
-			     D2D1::ColorF(20.0f / 255.0f, 20.0f / 255.0f, 25.0f / 255.0f, m_overlayBackgroundAlpha));
-	DrawRoundedRectangle(shellRect, 14.0f, D2D1::ColorF(20.0f / 255.0f, 20.0f / 255.0f, 25.0f / 255.0f, 0.95f));
-	DrawRoundedRectangle(m_galleryListRect, 12.0f, D2D1::ColorF(26.0f / 255.0f, 26.0f / 255.0f, 34.0f / 255.0f, 1.0f));
+			     D2D1::ColorF(0x202020, m_overlayBackgroundAlpha));
+	DrawRoundedRectangle(shellRect, 14.0f, D2D1::ColorF(0x202020, 0.95f));
+	DrawRoundedRectangle(m_galleryListRect, 12.0f, D2D1::ColorF(0x292929, 1.0f));
 	RenderText(overlay::util::ModuleTextW("Media"), {m_galleryListRect.left + 12, headerRect.top, m_galleryListRect.right - 12, headerRect.bottom},
 		   13.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, D2D1::ColorF(0.93f, 0.95f, 1.0f), DWRITE_TEXT_ALIGNMENT_LEADING);
 	// Header controls
@@ -3716,8 +3738,8 @@ void OverlayRenderer::RenderGallery()
 	}
 	const bool canGoUp = m_gallery.CanGoUp();
 	const D2D1_COLOR_F folderBg =
-		canGoUp ? D2D1::ColorF(40.0f / 255.0f, 40.0f / 255.0f, 50.0f / 255.0f, 1.0f)
-			: D2D1::ColorF(34.0f / 255.0f, 34.0f / 255.0f, 42.0f / 255.0f, 1.0f);
+		canGoUp ? D2D1::ColorF(0x383838, 1.0f)
+			: D2D1::ColorF(0x333333, 1.0f);
 	DrawRoundedRectangle(m_galleryFolderBackRect, 8.0f, folderBg);
 	if (hoverFolderBack && canGoUp) {
 		DrawRoundedRectangle(m_galleryFolderBackRect, 8.0f, hoverBgColor);
@@ -3734,7 +3756,7 @@ void OverlayRenderer::RenderGallery()
 	RenderGalleryList(m_galleryListRect, 52, 0);
 
 	DrawRoundedRectangle(m_galleryPreviewRect, 0.0f,
-			     D2D1::ColorF(30.0f / 255.0f, 30.0f / 255.0f, 38.0f / 255.0f, 1.0f));
+			     D2D1::ColorF(0x2D2D2D, 1.0f));
 	// Match decode resolution to preview size to save CPU.
 	m_videoPlayer.SetTargetSize(m_galleryPreviewRect.right - m_galleryPreviewRect.left,
 				    m_galleryPreviewRect.bottom - m_galleryPreviewRect.top);
@@ -3802,9 +3824,9 @@ void OverlayRenderer::RenderGallery()
 	m_galleryExportCancelRect = RECT{0, 0, 0, 0};
 
 	// Timeline
-	DrawRoundedRectangle(m_galleryTimelineRect, 10.0f, D2D1::ColorF(40.0f / 255.0f, 40.0f / 255.0f, 50.0f / 255.0f, 1.0f));
+	DrawRoundedRectangle(m_galleryTimelineRect, 10.0f, D2D1::ColorF(0x383838, 1.0f));
 	DrawRoundedRectangleBorder(m_galleryTimelineRect, 10.0f, 1.0f,
-				   D2D1::ColorF(58.0f / 255.0f, 58.0f / 255.0f, 69.0f / 255.0f, 1.0f));
+				   D2D1::ColorF(0x515151, 1.0f));
 	double duration = m_videoPlayer.GetDuration();
 	double current = m_videoPlayer.GetCurrentTime();
 	double trimIn = m_galleryTrimIn;
@@ -3876,7 +3898,7 @@ void OverlayRenderer::RenderGallery()
 		int playX = left + static_cast<int>(trackWidth * curRatio);
 		RECT playRect = {playX - 2, m_galleryTimelineRect.top, playX + 2, m_galleryTimelineRect.bottom};
 		DrawRoundedRectangle(playRect, 2.0f,
-				     D2D1::ColorF(220.0f / 255.0f, 220.0f / 255.0f, 230.0f / 255.0f, 1.0f));
+				     D2D1::ColorF(0xE8E8E8, 1.0f));
 	}
 	std::wstring timelineProgress = FormatTime(current) + L" / " + FormatTime(displayDuration);
 	RECT progressRect = {m_galleryTimelineRect.left + 10, m_galleryTimelineRect.top - 20,
@@ -3905,9 +3927,9 @@ void OverlayRenderer::RenderGalleryExportQueue(const RECT &queueRect)
 	m_galleryQueueClearRect = RECT{0, 0, 0, 0};
 	m_galleryQueueOpenFolderRect = RECT{0, 0, 0, 0};
 
-	DrawRoundedRectangle(queueRect, 12.0f, D2D1::ColorF(30.0f / 255.0f, 30.0f / 255.0f, 38.0f / 255.0f, 1.0f));
+	DrawRoundedRectangle(queueRect, 12.0f, D2D1::ColorF(0x2D2D2D, 1.0f));
 	DrawRoundedRectangleBorder(queueRect, 12.0f, 1.0f,
-				   D2D1::ColorF(58.0f / 255.0f, 58.0f / 255.0f, 69.0f / 255.0f, 1.0f));
+				   D2D1::ColorF(0x515151, 1.0f));
 
 	const int clearBtnW = 78;
 	const int clearBtnH = 26;
@@ -3934,7 +3956,7 @@ void OverlayRenderer::RenderGalleryExportQueue(const RECT &queueRect)
 	const bool canClear = !m_exportQueue.IsEmpty();
 	DrawRoundedRectangle(m_galleryQueueClearRect, 8.0f,
 			     canClear ? D2D1::ColorF(0.42f, 0.18f, 0.18f, 1.0f)
-				      : D2D1::ColorF(40.0f / 255.0f, 40.0f / 255.0f, 50.0f / 255.0f, 1.0f));
+				      : D2D1::ColorF(0x383838, 1.0f));
 	RenderText(overlay::util::ModuleTextW("Export.ClearQueue"), m_galleryQueueClearRect, 9.5f,
 		   DWRITE_FONT_WEIGHT_SEMI_BOLD, canClear ? D2D1::ColorF(1, 1, 1) : D2D1::ColorF(0.55f, 0.55f, 0.6f));
 
@@ -3957,8 +3979,8 @@ void OverlayRenderer::RenderGalleryExportQueue(const RECT &queueRect)
 		m_queueItemIds.push_back(job.id);
 		const bool editingRow = (!m_editingQueueJobId.empty() && job.id == m_editingQueueJobId);
 		DrawRoundedRectangle(row, 8.0f,
-				     editingRow ? D2D1::ColorF(34.0f / 255.0f, 34.0f / 255.0f, 46.0f / 255.0f, 1.0f)
-						: D2D1::ColorF(26.0f / 255.0f, 26.0f / 255.0f, 34.0f / 255.0f, 1.0f));
+				     editingRow ? D2D1::ColorF(0x343434, 1.0f)
+						: D2D1::ColorF(0x292929, 1.0f));
 		const int markerRgb = job.markerColorRgb != 0 ? job.markerColorRgb : 0xE67E22;
 		RECT colorBar = {row.left + 3, row.top + 6, row.left + 7, row.bottom - 6};
 		DrawRoundedRectangle(colorBar, 2.0f, ColorFromRgb(markerRgb, 1.0f));
@@ -4037,7 +4059,7 @@ void OverlayRenderer::RenderGalleryExportQueue(const RECT &queueRect)
 		auto pushBtn = [&](std::vector<RECT> &store, const std::wstring &label, int w) {
 			RECT r = {bx, btnY, bx + w, btnY + btnH};
 			store.push_back(r);
-			DrawRoundedRectangle(r, 6.0f, D2D1::ColorF(40.0f / 255.0f, 40.0f / 255.0f, 50.0f / 255.0f, 1.0f));
+			DrawRoundedRectangle(r, 6.0f, D2D1::ColorF(0x383838, 1.0f));
 			RenderText(label, r, 9.0f, DWRITE_FONT_WEIGHT_NORMAL, D2D1::ColorF(0.9f, 0.9f, 0.9f));
 			bx += w + 5;
 		};
@@ -4075,7 +4097,7 @@ void OverlayRenderer::RenderGalleryExportQueue(const RECT &queueRect)
 		if (oneFolder) {
 			m_galleryQueueOpenFolderRect = {footer.left, footer.top + 36, footer.right, footer.bottom};
 			DrawRoundedRectangle(m_galleryQueueOpenFolderRect, 8.0f,
-					     D2D1::ColorF(40.0f / 255.0f, 40.0f / 255.0f, 50.0f / 255.0f, 1.0f));
+					     D2D1::ColorF(0x383838, 1.0f));
 			RenderText(overlay::util::ModuleTextW("Export.OpenFolder"), m_galleryQueueOpenFolderRect, 9.5f,
 				   DWRITE_FONT_WEIGHT_NORMAL, D2D1::ColorF(0.9f, 0.9f, 0.9f));
 		}
@@ -4091,7 +4113,7 @@ void OverlayRenderer::RenderGalleryList(const RECT &listRect, int itemHeight, in
 	int startIndex = m_galleryPage * itemsPerPage;
 	const std::vector<GalleryItem> &items = m_gallery.GetItems();
 
-	DrawRoundedRectangle(listRect, 12.0f, D2D1::ColorF(26.0f / 255.0f, 26.0f / 255.0f, 34.0f / 255.0f, 1.0f));
+	DrawRoundedRectangle(listRect, 12.0f, D2D1::ColorF(0x292929, 1.0f));
 
 	if (items.empty()) {
 		RenderText(overlay::util::ModuleTextW("NoMediaFound"), listRect, 11.0f, DWRITE_FONT_WEIGHT_NORMAL,
@@ -4109,7 +4131,7 @@ void OverlayRenderer::RenderGalleryList(const RECT &listRect, int itemHeight, in
 		if (itemIndex == m_gallerySelectedIndex) {
 			DrawRoundedRectangle(itemRect, 8.0f, AccentSelected());
 		} else {
-			DrawRoundedRectangle(itemRect, 8.0f, D2D1::ColorF(26.0f / 255.0f, 26.0f / 255.0f, 34.0f / 255.0f, 0.8f));
+			DrawRoundedRectangle(itemRect, 8.0f, D2D1::ColorF(0x292929, 0.8f));
 		}
 		RECT titleRect = {itemRect.left + 10, itemRect.top + 4, itemRect.right - 10, itemRect.top + 22};
 		RenderText(items[itemIndex].name, titleRect, 10.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD,
@@ -4130,17 +4152,17 @@ void OverlayRenderer::RenderGalleryList(const RECT &listRect, int itemHeight, in
 			   DWRITE_TEXT_ALIGNMENT_LEADING);
 	}
 
-	DrawRoundedRectangle(m_galleryPrevPageRect, 8.0f, D2D1::ColorF(40.0f / 255.0f, 40.0f / 255.0f, 50.0f / 255.0f, 1.0f));
-	DrawRoundedRectangle(m_galleryNextPageRect, 8.0f, D2D1::ColorF(40.0f / 255.0f, 40.0f / 255.0f, 50.0f / 255.0f, 1.0f));
+	DrawRoundedRectangle(m_galleryPrevPageRect, 8.0f, D2D1::ColorF(0x383838, 1.0f));
+	DrawRoundedRectangle(m_galleryNextPageRect, 8.0f, D2D1::ColorF(0x383838, 1.0f));
 	RenderText(overlay::util::ModuleTextW("Prev"), m_galleryPrevPageRect, 9.0f, DWRITE_FONT_WEIGHT_NORMAL, D2D1::ColorF(0.84f, 0.87f, 0.95f));
 	RenderText(overlay::util::ModuleTextW("Next"), m_galleryNextPageRect, 9.0f, DWRITE_FONT_WEIGHT_NORMAL, D2D1::ColorF(0.84f, 0.87f, 0.95f));
 }
 
 void OverlayRenderer::RenderGalleryControls(const RECT &controlsRect)
 {
-	DrawRoundedRectangle(controlsRect, 12.0f, D2D1::ColorF(30.0f / 255.0f, 30.0f / 255.0f, 38.0f / 255.0f, 1.0f));
+	DrawRoundedRectangle(controlsRect, 12.0f, D2D1::ColorF(0x2D2D2D, 1.0f));
 	DrawRoundedRectangleBorder(controlsRect, 12.0f, 1.0f,
-				   D2D1::ColorF(58.0f / 255.0f, 58.0f / 255.0f, 69.0f / 255.0f, 1.0f));
+				   D2D1::ColorF(0x515151, 1.0f));
 	int spacing = 8;
 	int sideInset = 10;
 	int panelH = controlsRect.bottom - controlsRect.top;
@@ -4150,7 +4172,7 @@ void OverlayRenderer::RenderGalleryControls(const RECT &controlsRect)
 
 	int muteIconW = 24;
 	int volBarW = 56;
-	int volBarH = 8;
+	int volBarH = 22; // Hit area includes the knob, not just the thin painted track.
 	int btnWidth = 30;
 	int btnSpacing = 5;
 
@@ -4190,7 +4212,7 @@ void OverlayRenderer::RenderGalleryControls(const RECT &controlsRect)
 				atLabel = overlay::util::ModuleTextW("Track") + L" " + std::to_wstring(cur + 1);
 		}
 		DrawRoundedRectangle(m_galleryAudioTrackButtonRect, atBtnH / 2.0f,
-				     D2D1::ColorF(40.0f / 255.0f, 40.0f / 255.0f, 50.0f / 255.0f, 1.0f));
+				     D2D1::ColorF(0x383838, 1.0f));
 		RenderText(atLabel, m_galleryAudioTrackButtonRect, 9.5f, DWRITE_FONT_WEIGHT_NORMAL,
 			   D2D1::ColorF(0.9f, 0.9f, 0.9f));
 		if (m_galleryAudioTrackSubmenuOpen) {
@@ -4206,7 +4228,7 @@ void OverlayRenderer::RenderGalleryControls(const RECT &controlsRect)
 			m_galleryAudioTrackMenuRect = subPanel;
 			DrawRoundedRectangle(subPanel, 8.0f, AccentPanel());
 			DrawRoundedRectangleBorder(subPanel, 8.0f, 1.0f,
-						   D2D1::ColorF(58.0f / 255.0f, 58.0f / 255.0f, 69.0f / 255.0f, 1.0f));
+						   D2D1::ColorF(0x515151, 1.0f));
 			for (int i = 0; i < audioTrackCount; i++) {
 				int rowTop = subTop + pad + i * (optH + 2);
 				RECT optRect = {subLeft + pad, rowTop, subLeft + subW - pad, rowTop + optH};
@@ -4257,13 +4279,20 @@ void OverlayRenderer::RenderGalleryControls(const RECT &controlsRect)
 	const D2D1_COLOR_F muteTint = m_galleryMuted ? (hoverMute ? muteRedHover : muteRed)
 						     : (hoverMute ? hoverColor : normalIcon);
 	DrawGalleryIcon(m_galleryMuteRect, m_galleryMuted ? 12 : 6, &muteTint);
-	DrawRoundedRectangle(m_galleryVolumeRect, 4.0f,
-			     D2D1::ColorF(40.0f / 255.0f, 40.0f / 255.0f, 50.0f / 255.0f, 1.0f));
-	int volWidth = m_galleryVolumeRect.right - m_galleryVolumeRect.left - 4;
-	int volFill = static_cast<int>(volWidth * (m_galleryVolume / 100.0));
-	RECT volRect = {m_galleryVolumeRect.left + 2, m_galleryVolumeRect.top + 2,
-			m_galleryVolumeRect.left + 2 + volFill, m_galleryVolumeRect.bottom - 2};
-	DrawRoundedRectangle(volRect, 3.0f, AccentMuted());
+	const LONG volumeLeft = m_galleryVolumeRect.left + 6;
+	const LONG volumeRight = m_galleryVolumeRect.right - 6;
+	const LONG volumeY = (m_galleryVolumeRect.top + m_galleryVolumeRect.bottom) / 2;
+	const LONG knobX = volumeLeft + static_cast<LONG>(
+		std::lround((volumeRight - volumeLeft) * (m_galleryVolume / 100.0)));
+	const RECT track = {volumeLeft, volumeY - 2, volumeRight, volumeY + 2};
+	DrawRoundedRectangle(track, 2.0f, D2D1::ColorF(0x515151));
+	if (knobX > volumeLeft) {
+		const RECT filled = {volumeLeft, volumeY - 2, knobX, volumeY + 2};
+		DrawRoundedRectangle(filled, 2.0f, AccentColor());
+	}
+	const RECT knob = {knobX - 6, volumeY - 6, knobX + 6, volumeY + 6};
+	DrawRoundedRectangle(knob, 6.0f, D2D1::ColorF(0xEEEEEE));
+	DrawRoundedRectangleBorder(knob, 6.0f, 1.0f, D2D1::ColorF(0x303030));
 
 	const bool hoverPlay = (m_hoverTarget == HoverTarget::GalleryPlay);
 	const bool hoverIn = (m_hoverTarget == HoverTarget::GallerySetIn);
@@ -4311,7 +4340,7 @@ void OverlayRenderer::RenderGalleryControls(const RECT &controlsRect)
 		m_galleryExportPanelRect = exportBlockRect;
 		DrawRoundedRectangle(exportBlockRect, 10.0f, AccentPanel());
 		DrawRoundedRectangleBorder(exportBlockRect, 10.0f, 1.0f,
-					   D2D1::ColorF(58.0f / 255.0f, 58.0f / 255.0f, 69.0f / 255.0f, 1.0f));
+					   D2D1::ColorF(0x515151, 1.0f));
 
 		int contentTop = exportBlockRect.top + pad;
 		auto cycleRow = [&](RECT &prev, RECT &next, const std::wstring &label, const std::wstring &value) {
@@ -4353,7 +4382,7 @@ void OverlayRenderer::RenderGalleryControls(const RECT &controlsRect)
 		cycleRow(m_galleryPresetPrevRect, m_galleryPresetNextRect, overlay::util::ModuleTextW("Rebuild.Preset"),
 			 m_rebuildDraft.name.empty() ? L"—" : m_rebuildDraft.name);
 		const int presetBtnW = (boxW - pad * 2 - presetBtnGap * 2) / 3;
-		const D2D1_COLOR_F presetBtnBg = D2D1::ColorF(40.0f / 255.0f, 40.0f / 255.0f, 50.0f / 255.0f, 1.0f);
+		const D2D1_COLOR_F presetBtnBg = D2D1::ColorF(0x383838, 1.0f);
 		m_galleryPresetSaveRect = {exportBlockRect.left + pad, contentTop,
 					   exportBlockRect.left + pad + presetBtnW, contentTop + presetBtnH};
 		m_galleryPresetSaveAsRect = {m_galleryPresetSaveRect.right + presetBtnGap, contentTop,
@@ -5228,15 +5257,7 @@ void OverlayRenderer::OpenSettings()
 				r->HandleSettingsKey(vkCode, mods);
 		},
 		this);
-	m_windowManager.SetWheelHandler(
-		[](int delta, int x, int y, void *userData) {
-			UNUSED_PARAMETER(x);
-			UNUSED_PARAMETER(y);
-			OverlayRenderer *r = static_cast<OverlayRenderer *>(userData);
-			if (r)
-				r->HandleSettingsWheel(delta);
-		},
-		this);
+
 
 	m_lastInteractionTick = GetTickCount64();
 	if (!IsVisible()) {
@@ -5263,7 +5284,7 @@ void OverlayRenderer::CloseSettings()
 	m_settingsHits.clear();
 	m_windowManager.SetKeyboardCaptureActive(false);
 	m_windowManager.SetKeyHandler(nullptr, nullptr);
-	m_windowManager.SetWheelHandler(nullptr, nullptr);
+
 
 	PersistSettingsWorkingValues();
 	if (!overlay_settings_save())
@@ -5354,14 +5375,14 @@ void OverlayRenderer::RenderSettingsPanel()
 	const D2D1_COLOR_F kWhite = D2D1::ColorF(1.0f, 1.0f, 1.0f);
 	const D2D1_COLOR_F kDim = D2D1::ColorF(0.75f, 0.75f, 0.80f);
 	const D2D1_COLOR_F kAccent = AccentColor();
-	const D2D1_COLOR_F kRowBg = D2D1::ColorF(30.0f / 255.0f, 30.0f / 255.0f, 38.0f / 255.0f, 0.9f);
-	const D2D1_COLOR_F kRowHover = AccentHover(0.30f);
-	const D2D1_COLOR_F kCtrlBg = D2D1::ColorF(0.12f, 0.12f, 0.15f, 1.0f);
-	const D2D1_COLOR_F kBorder = D2D1::ColorF(58.0f / 255.0f, 58.0f / 255.0f, 69.0f / 255.0f, 1.0f);
+	const D2D1_COLOR_F kRowBg = D2D1::ColorF(0x2D2D2D, 0.9f);
+	const D2D1_COLOR_F kRowHover = D2D1::ColorF(0x3C3C3C, 0.98f);
+	const D2D1_COLOR_F kCtrlBg = D2D1::ColorF(0x242424, 1.0f);
+	const D2D1_COLOR_F kBorder = D2D1::ColorF(0x515151, 1.0f);
 
 	const int pad = 3;
 	RECT shell = {pad, pad, width - pad, height - pad};
-	DrawRoundedRectangle(shell, 14.0f, D2D1::ColorF(20.0f / 255.0f, 20.0f / 255.0f, 25.0f / 255.0f, 0.98f));
+	DrawRoundedRectangle(shell, 14.0f, D2D1::ColorF(0x202020, 0.98f));
 	DrawRoundedRectangleBorder(shell, 14.0f, 1.0f, kBorder);
 
 	const int insetH = 18;
@@ -5460,14 +5481,18 @@ void OverlayRenderer::RenderSettingsPanel()
 		DrawRoundedRectangle(r, 8.0f, hover ? kRowHover : kRowBg);
 		RECT lr = {r.left + 12, r.top, r.right - 60, r.bottom};
 		RenderText(label, lr, 12.0f, DWRITE_FONT_WEIGHT_NORMAL, kWhite, DWRITE_TEXT_ALIGNMENT_LEADING);
-		const int box = 22;
-		RECT br = {r.right - 12 - box, r.top + (h - box) / 2, r.right - 12, r.top + (h - box) / 2 + box};
-		DrawRoundedRectangle(br, 5.0f, value ? kAccent : kCtrlBg);
-		DrawRoundedRectangleBorder(br, 5.0f, 1.0f, kBorder);
-		if (value) {
-			RECT ck = {br.left + 5, br.top + 5, br.right - 5, br.bottom - 5};
-			DrawRoundedRectangle(ck, 3.0f, kWhite);
-		}
+		// Fluent toggle: only the painted control changes; the entire row remains clickable.
+		constexpr int switchW = 40;
+		constexpr int switchH = 20;
+		constexpr int knob = 12;
+		RECT br = {r.right - 12 - switchW, r.top + (h - switchH) / 2, r.right - 12,
+			   r.top + (h - switchH) / 2 + switchH};
+		DrawRoundedRectangle(br, 10.0f, value ? kAccent : kCtrlBg);
+		DrawRoundedRectangleBorder(br, 10.0f, 1.0f, value ? kAccent : kDim);
+		const LONG knobLeft = value ? br.right - 4 - knob : br.left + 4;
+		RECT ck = {knobLeft, br.top + 4, knobLeft + knob, br.top + 4 + knob};
+		const float luminance = 0.2126f * kAccent.r + 0.7152f * kAccent.g + 0.0722f * kAccent.b;
+		DrawRoundedRectangle(ck, 6.0f, value && luminance > 0.55f ? D2D1::ColorF(0x202020) : kWhite);
 		m_settingsHits.push_back({r, SettingsAction::ToggleBool, static_cast<int>(field)});
 		y += h + rowGap;
 	};
@@ -6618,7 +6643,7 @@ void OverlayRenderer::RenderGalleryContextMenu(int galleryWidth, int galleryHeig
 	m_galleryContextMenuRect = panel;
 	DrawRoundedRectangle(panel, 8.0f, AccentPanel());
 	DrawRoundedRectangleBorder(panel, 8.0f, 1.0f,
-				   D2D1::ColorF(58.0f / 255.0f, 58.0f / 255.0f, 69.0f / 255.0f, 1.0f));
+				   D2D1::ColorF(0x515151, 1.0f));
 
 	for (int i = 0; i < actionCount; ++i) {
 		int rowTop = top + pad + i * (optH + gap);
@@ -7330,22 +7355,9 @@ void OverlayRenderer::HandleGalleryClick(int x, int y)
 		return;
 	}
 
-	if (IsPointInRect(pt, m_galleryVolumeRect)) {
-		int width = m_galleryVolumeRect.right - m_galleryVolumeRect.left;
-		if (width > 0) {
-			int localX = pt.x - m_galleryVolumeRect.left;
-			int volume = static_cast<int>((localX / static_cast<double>(width)) * 100.0);
-			if (volume < 0)
-				volume = 0;
-			if (volume > 100)
-				volume = 100;
-			m_galleryVolume = volume;
-			m_videoPlayer.SetVolume(static_cast<double>(m_galleryVolume) / 100.0);
-			overlay_settings_ensure();
-			obs_data_set_int(saved_settings_data, "gallery_volume", m_galleryVolume);
-			overlay_settings_save();
-			Render();
-		}
+	if (m_galleryVolumeRect.right > m_galleryVolumeRect.left &&
+	    IsPointInRect(pt, m_galleryVolumeRect)) {
+		UpdateGalleryVolumeFromX(pt.x, true);
 		return;
 	}
 
@@ -7600,6 +7612,66 @@ void OverlayRenderer::HandleGalleryRightClick(int x, int y)
 	m_galleryContextMenuHoverIndex = -1;
 	m_galleryContextMenuAnchor = pt;
 	Render();
+}
+
+void OverlayRenderer::SetGalleryVolume(int volume, bool persist)
+{
+	const int bounded = ClampInt(volume, 0, 100);
+	if (bounded != m_galleryVolume) {
+		m_galleryVolume = bounded;
+		m_videoPlayer.SetVolume(static_cast<double>(m_galleryVolume) / 100.0);
+		Render();
+	}
+	if (persist) {
+		overlay_settings_ensure();
+		if (saved_settings_data) {
+			obs_data_set_int(saved_settings_data, "gallery_volume", m_galleryVolume);
+			overlay_settings_save();
+		}
+	}
+}
+
+void OverlayRenderer::UpdateGalleryVolumeFromX(LONG x, bool persist)
+{
+	const LONG left = m_galleryVolumeRect.left + 6;
+	const LONG right = m_galleryVolumeRect.right - 6;
+	if (right <= left)
+		return;
+	const double proportion = (static_cast<double>(x) - left) / (right - left);
+	SetGalleryVolume(static_cast<int>(std::lround(std::max(0.0, std::min(1.0, proportion)) * 100.0)),
+			 persist);
+}
+
+void OverlayRenderer::EndGalleryVolumeDrag()
+{
+	if (!m_galleryVolumeDragging)
+		return;
+	m_galleryVolumeDragging = false;
+	SetGalleryVolume(m_galleryVolume, true);
+	if (GetCapture() == m_windowManager.GetHWND())
+		ReleaseCapture();
+}
+
+void OverlayRenderer::HandleWheel(int delta, int x, int y)
+{
+	if (m_settingsOpen) {
+		HandleSettingsWheel(delta);
+		return;
+	}
+	if (!m_galleryOpen || m_galleryExportSubmenuOpen || m_galleryAudioTrackSubmenuOpen ||
+	    m_galleryContextMenuOpen || m_galleryVolumeRect.right <= m_galleryVolumeRect.left)
+		return;
+	const POINT pt = ClientToLayoutPoint(x, y);
+	if (!IsPointInRect(pt, m_galleryVolumeRect)) {
+		m_galleryVolumeWheelRemainder = 0;
+		return;
+	}
+	m_lastInteractionTick = GetTickCount64();
+	m_galleryVolumeWheelRemainder += delta;
+	const int steps = m_galleryVolumeWheelRemainder / WHEEL_DELTA;
+	m_galleryVolumeWheelRemainder %= WHEEL_DELTA;
+	if (steps != 0)
+		SetGalleryVolume(m_galleryVolume + steps * 5, true);
 }
 
 bool OverlayRenderer::HandleGalleryMouseDown(int x, int y)

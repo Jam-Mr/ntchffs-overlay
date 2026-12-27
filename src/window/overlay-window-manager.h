@@ -26,6 +26,10 @@ public:
 	void SetMouseUpHandler(void (*handler)(int x, int y, void *userData), void *userData);
 	void SetMouseMoveHandler(void (*handler)(int x, int y, void *userData), void *userData);
 	void SetMouseLeaveHandler(void (*handler)(void *userData), void *userData);
+	void SetMouseCaptureLostHandler(void (*handler)(void *userData), void *userData) {
+		m_mouseCaptureLostHandler = handler;
+		m_mouseCaptureLostUserData = userData;
+	}
 	void SetClickThrough(bool enabled);
 
 	// Allow focus so the overlay receives clicks over full-screen games.
@@ -76,6 +80,8 @@ private:
 	void *m_mouseMoveUserData;
 	void (*m_mouseLeaveHandler)(void *userData);
 	void *m_mouseLeaveUserData;
+	void (*m_mouseCaptureLostHandler)(void *userData) = nullptr;
+	void *m_mouseCaptureLostUserData = nullptr;
 	void (*m_keyHandler)(int vkCode, int mods, void *userData);
 	void *m_keyHandlerUserData;
 	void (*m_hotkeyHandler)(int id, void *userData);

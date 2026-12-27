@@ -175,6 +175,15 @@ void OverlayRenderer::HandleMouseDown(int x, int y)
 			HandleGalleryClick(x, y);
 			return;
 		}
+		if (m_galleryVolumeRect.right > m_galleryVolumeRect.left &&
+		    IsPointInRect(pt, m_galleryVolumeRect)) {
+			m_galleryVolumeDragging = true;
+			m_suppressNextGalleryClick = true;
+			m_dragCandidate = false;
+			SetCapture(m_windowManager.GetHWND());
+			UpdateGalleryVolumeFromX(pt.x, false);
+			return;
+		}
 		if (IsPointInRect(pt, m_galleryTimelineRect)) {
 			m_timelineDragging = true;
 			HandleGalleryClick(x, y);
@@ -187,8 +196,11 @@ void OverlayRenderer::HandleMouseDown(int x, int y)
 
 void OverlayRenderer::HandleMouseUp(int x, int y)
 {
-	UNUSED_PARAMETER(x);
-	UNUSED_PARAMETER(y);
+	if (m_galleryVolumeDragging) {
+		POINT pt = ClientToLayoutPoint(x, y);
+		UpdateGalleryVolumeFromX(pt.x, false);
+		EndGalleryVolumeDrag();
+	}
 	m_dragCandidate = false;
 	m_dragActive = false;
 	m_timelineDragging = false;
@@ -204,6 +216,15 @@ void OverlayRenderer::HandleMouseMove(int x, int y)
 			m_settingsHoverIndex = idx;
 			Render();
 		}
+		return;
+	}
+	if (m_galleryOpen && m_galleryVolumeDragging) {
+		if (!(GetKeyState(VK_LBUTTON) & 0x8000)) {
+			EndGalleryVolumeDrag();
+			return;
+		}
+		const POINT pt = ClientToLayoutPoint(x, y);
+		UpdateGalleryVolumeFromX(pt.x, false);
 		return;
 	}
 	if (m_galleryOpen && m_timelineDragging) {

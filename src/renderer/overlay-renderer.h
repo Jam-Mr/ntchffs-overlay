@@ -134,6 +134,10 @@ private:
 	bool IsPointInRect(const POINT &pt, const RECT &rect) const;
 	void HandleMouseMove(int x, int y);
 	void HandleMouseLeave();
+	void HandleWheel(int delta, int x, int y);
+	void UpdateGalleryVolumeFromX(LONG x, bool persist);
+	void SetGalleryVolume(int volume, bool persist);
+	void EndGalleryVolumeDrag();
 
 	enum class HoverTarget {
 		None,
@@ -246,6 +250,8 @@ private:
 	bool m_dragCandidate;
 	bool m_dragActive;
 	bool m_timelineDragging;
+	bool m_galleryVolumeDragging = false;
+	int m_galleryVolumeWheelRemainder = 0;
 	bool m_suppressNextGalleryClick;
 	POINT m_dragStart;
 

@@ -22,12 +22,12 @@ OverlayToasts *OverlayToasts::s_timerInstance = nullptr;
 
 namespace {
 	const int TOAST_MARGIN = 24;
-	const int TOAST_PAD_X = 20;
-	const int TOAST_PAD_Y = 16;
-	const int TOAST_ACCENT_W = 4;
+	const int TOAST_PAD_X = 14;
+	const int TOAST_PAD_Y = 12;
+	const int TOAST_ACCENT_W = 2;
 	const int TOAST_MAX_WIDTH = 420;
 	const float TOAST_FONT_SIZE = 13.0f;
-	const float TOAST_RADIUS = 14.0f;
+	const float TOAST_RADIUS = 10.0f;
 	const ULONGLONG LOW_DISK_COOLDOWN_MS = 30ull * 60ull * 1000ull;
 	const int LOW_DISK_THRESHOLD_GB_DEFAULT = 5;
 	const int LOW_DISK_THRESHOLD_GB_MIN = 1;
@@ -1008,9 +1008,9 @@ void OverlayToasts::ApplyAccentBrushes()
 	if (!m_bitmapRenderTarget)
 		return;
 	if (m_bgBrush)
-		m_bgBrush->SetColor(AccentPanel(0.96f));
+		m_bgBrush->SetColor(ColorFromRgb(0x242424, 0.97f));
 	if (m_borderBrush)
-		m_borderBrush->SetColor(AccentBorder(0.95f));
+		m_borderBrush->SetColor(ColorFromRgb(0x555555, 0.9f));
 	if (m_accentBrush)
 		m_accentBrush->SetColor(AccentColor());
 }
@@ -1055,8 +1055,8 @@ void OverlayToasts::CreateDeviceResources()
 		m_textBrush = nullptr;
 	}
 
-	m_bitmapRenderTarget->CreateSolidColorBrush(AccentPanel(0.96f), &m_bgBrush);
-	m_bitmapRenderTarget->CreateSolidColorBrush(AccentBorder(0.95f), &m_borderBrush);
+	m_bitmapRenderTarget->CreateSolidColorBrush(ColorFromRgb(0x242424, 0.97f), &m_bgBrush);
+	m_bitmapRenderTarget->CreateSolidColorBrush(ColorFromRgb(0x555555, 0.9f), &m_borderBrush);
 	m_bitmapRenderTarget->CreateSolidColorBrush(AccentColor(), &m_accentBrush);
 	m_bitmapRenderTarget->CreateSolidColorBrush(D2D1::ColorF(0.92f, 0.94f, 0.98f, 1.0f), &m_textBrush);
 }
@@ -1096,14 +1096,60 @@ void OverlayToasts::Render()
 		return;
 	}
 
-	const float maxTextWidth = static_cast<float>(TOAST_MAX_WIDTH - TOAST_PAD_X * 2 - TOAST_ACCENT_W);
-	D2D1_SIZE_F textSize = MeasureText(m_current.text, TOAST_FONT_SIZE, maxTextWidth);
-	const int textW = static_cast<int>(std::ceil(textSize.width));
-	const int textH = static_cast<int>(std::ceil(textSize.height));
-	m_windowWidth = (std::max)(220, textW + TOAST_PAD_X * 2 + TOAST_ACCENT_W);
-	m_windowHeight = (std::max)(56, textH + TOAST_PAD_Y * 2);
-	if (m_windowWidth > TOAST_MAX_WIDTH)
-		m_windowWidth = TOAST_MAX_WIDTH;
+	// Visual presentation only. Queue contents, action bindings, duration and animations remain unchanged.
+	const bool replay = m_current.id == "replay_saved";
+	const bool openHint = m_current.id == "open_hint";
+	const bool lowDisk = m_current.id == "low_disk";
+	const bool mergeFinished = m_current.text == L"Merge export finished";
+	const std::wstring donePrefix = L"Export done: ";
+	const bool exportDone = mergeFinished || m_current.text.compare(0, donePrefix.size(), donePrefix) == 0;
+	const bool exportError = m_current.text.find(L"export failed") != std::wstring::npos ||
+				 m_current.text.find(L"Export failed") != std::wstring::npos;
+	const bool warning = lowDisk || exportError;
+	auto localized = [](const char *key, const wchar_t *fallback) {
+		auto text = overlay::util::ModuleTextW(key);
+		return text.empty() || text == overlay::util::Utf8ToWide(key) ? std::wstring(fallback) : text;
+	};
+	std::wstring title = localized("Toast.Title.Generic", L"Notification");
+	std::wstring body = m_current.text;
+	if (replay)
+		title = overlay::util::ModuleTextW("Notifications.VideoSaved");
+	else if (openHint)
+		title = localized("Toast.Title.OpenHint", L"Open overlay");
+	else if (lowDisk) {
+		title = overlay::util::ModuleTextW("Toast.LowDiskSpace");
+		body = localized("Toast.Body.LowDisk", L"Free some space for recordings.");
+	} else if (exportDone) {
+		title = localized("Toast.Title.ExportDone", L"Export complete");
+		body = mergeFinished ? localized("Toast.Body.ExportDone", L"Video is ready to view.")
+				     : m_current.text.substr(donePrefix.size());
+	} else if (exportError) {
+		title = localized("Toast.Title.ExportError", L"Export failed");
+	}
+	const float textLeft = 66.0f;
+	const float maxTextWidth = static_cast<float>(TOAST_MAX_WIDTH - TOAST_PAD_X) - textLeft;
+	const float titleTop = 27.0f;
+	const float titleSize = 16.0f;
+	const float titleHeight = (std::max)(21.0f, MeasureText(title, titleSize, maxTextWidth).height);
+	const float bodyTop = titleTop + titleHeight + 6.0f;
+	const std::wstring viewKey = HotkeyName(m_viewVk, m_viewMod);
+	const std::wstring deleteKey = HotkeyName(m_deleteVk, m_deleteMod);
+	const std::wstring viewLabel = localized("Toast.Action.View", L"View");
+	const std::wstring deleteLabel = localized("Toast.Action.Delete", L"Delete");
+	auto chipWidth = [&](const std::wstring &key) {
+		return (std::max)(48.0f, std::ceil(MeasureText(key, 12.0f, maxTextWidth).width) + 14.0f);
+	};
+	const float viewChipWidth = chipWidth(viewKey);
+	const float deleteChipWidth = chipWidth(deleteKey);
+	const float viewGroupWidth = viewChipWidth + 7.0f + MeasureText(viewLabel, 12.0f, maxTextWidth).width;
+	const float deleteGroupWidth = deleteChipWidth + 7.0f + MeasureText(deleteLabel, 12.0f, maxTextWidth).width;
+	const bool showChips = replay && m_current.actions.size() >= 2 && viewGroupWidth <= maxTextWidth &&
+			       deleteGroupWidth <= maxTextWidth;
+	const bool chipsOnOneLine = viewGroupWidth + 14.0f + deleteGroupWidth <= maxTextWidth;
+	const float bodyHeight = showChips ? (chipsOnOneLine ? 24.0f : 54.0f)
+					  : (std::max)(18.0f, MeasureText(body, TOAST_FONT_SIZE, maxTextWidth).height);
+	m_windowWidth = TOAST_MAX_WIDTH;
+	m_windowHeight = (std::max)(94, static_cast<int>(std::ceil(bodyTop + bodyHeight + TOAST_PAD_Y)));
 
 	UpdateWindowLayout();
 
@@ -1127,50 +1173,101 @@ void OverlayToasts::Render()
 	m_bitmapRenderTarget->SetTransform(D2D1::Matrix3x2F::Identity());
 	m_bitmapRenderTarget->Clear(D2D1::ColorF(0, 0, 0, 0));
 
-	D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(
-		D2D1::RectF(0.5f, 0.5f, static_cast<float>(m_windowWidth) - 0.5f,
-			    static_cast<float>(m_windowHeight) - 0.5f),
-		TOAST_RADIUS, TOAST_RADIUS);
+	const auto accentColor = warning ? ColorFromRgb(0xF4C278) : AccentColor();
+	const auto surfaceColor = ColorFromRgb(0x242424, 0.97f);
+	const auto strokeColor = ColorFromRgb(0x555555, 0.9f);
+	const auto labelColor = ColorFromRgb(0xB9BEC2);
+	const auto textColor = ColorFromRgb(0xF1F1F1);
+	const float right = static_cast<float>(m_windowWidth) - TOAST_PAD_X;
+	const float bottom = static_cast<float>(m_windowHeight);
 
-	if (m_bgBrush) {
-		m_bgBrush->SetOpacity(opacity);
-		m_bitmapRenderTarget->FillRoundedRectangle(rr, m_bgBrush);
-	}
-	if (m_borderBrush) {
-		m_borderBrush->SetOpacity(opacity);
-		m_bitmapRenderTarget->DrawRoundedRectangle(rr, m_borderBrush, 1.0f);
-	}
-
+	auto rounded = [&](const D2D1_RECT_F &rect, float radius, D2D1_COLOR_F color, bool border = false) {
+		auto *brush = border ? m_borderBrush : m_bgBrush;
+		if (!brush)
+			return;
+		brush->SetColor(color);
+		brush->SetOpacity(opacity);
+		const auto rr = D2D1::RoundedRect(rect, radius, radius);
+		if (border)
+			m_bitmapRenderTarget->DrawRoundedRectangle(rr, brush, 1.0f);
+		else
+			m_bitmapRenderTarget->FillRoundedRectangle(rr, brush);
+	};
+	const auto card = D2D1::RectF(0.5f, 0.5f, m_windowWidth - 0.5f, bottom - 0.5f);
+	rounded(card, TOAST_RADIUS, surfaceColor);
+	rounded(card, TOAST_RADIUS, strokeColor, true);
+	rounded(D2D1::RectF(10.0f, 13.0f, 10.0f + TOAST_ACCENT_W, bottom - 13.0f),
+		1.0f, accentColor);
+	const auto iconRect = D2D1::RectF(20.0f, 18.0f, 54.0f, 52.0f);
+	rounded(iconRect, 8.0f, ColorFromRgb(0x2E343A));
+	rounded(iconRect, 8.0f, ColorFromRgb(0x414950), true);
 	if (m_accentBrush) {
+		m_accentBrush->SetColor(accentColor);
 		m_accentBrush->SetOpacity(opacity);
-		D2D1_ROUNDED_RECT accent = D2D1::RoundedRect(
-			D2D1::RectF(1.0f, 8.0f, 1.0f + static_cast<float>(TOAST_ACCENT_W),
-				    static_cast<float>(m_windowHeight) - 8.0f),
-			2.0f, 2.0f);
-		m_bitmapRenderTarget->FillRoundedRectangle(accent, m_accentBrush);
-	}
-
-	if (m_writeFactory && m_textBrush) {
-		m_textBrush->SetOpacity(opacity);
-		IDWriteTextFormat *format = nullptr;
-		HRESULT hr = m_writeFactory->CreateTextFormat(L"Segoe UI", NULL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-							      DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-							      TOAST_FONT_SIZE, L"en-us", &format);
-		if (SUCCEEDED(hr) && format) {
-			format->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
-			format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-			format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-			D2D1_RECT_F textRect = D2D1::RectF(static_cast<float>(TOAST_PAD_X + TOAST_ACCENT_W),
-							  static_cast<float>(TOAST_PAD_Y),
-							  static_cast<float>(m_windowWidth - TOAST_PAD_X),
-							  static_cast<float>(m_windowHeight - TOAST_PAD_Y));
-			m_bitmapRenderTarget->DrawTextW(m_current.text.c_str(),
-							static_cast<UINT32>(m_current.text.size()), format, textRect,
-							m_textBrush);
-			format->Release();
+		auto line = [&](float x1, float y1, float x2, float y2, float width = 1.8f) {
+			m_bitmapRenderTarget->DrawLine(D2D1::Point2F(x1, y1), D2D1::Point2F(x2, y2),
+						       m_accentBrush, width);
+		};
+		const float cx = 37.0f, cy = 35.0f;
+		if (warning) {
+			line(cx, cy - 8, cx, cy + 1, 2.2f);
+			m_bitmapRenderTarget->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy + 7), 1.6f, 1.6f),
+							  m_accentBrush);
+		} else if (replay) {
+			line(cx - 7, cy, cx - 2, cy + 5, 2.2f);
+			line(cx - 2, cy + 5, cx + 8, cy - 7, 2.2f);
+		} else if (exportDone) {
+			line(cx, cy - 8, cx, cy + 4);
+			line(cx - 5, cy - 1, cx, cy + 4);
+			line(cx, cy + 4, cx + 5, cy - 1);
+			line(cx - 8, cy + 8, cx + 8, cy + 8);
+		} else {
+			m_bitmapRenderTarget->DrawRoundedRectangle(
+				D2D1::RoundedRect(D2D1::RectF(cx - 8, cy - 6, cx + 8, cy + 6), 3.0f, 3.0f),
+				m_accentBrush, 1.8f);
+			line(cx - 4, cy - 2, cx + 4, cy - 2, 1.5f);
+			line(cx - 4, cy + 2, cx + 4, cy + 2, 1.5f);
 		}
 	}
 
+	auto drawText = [&](const std::wstring &text, float fontSize, DWRITE_FONT_WEIGHT weight,
+			    const D2D1_RECT_F &rect, D2D1_COLOR_F color, bool wrap = true,
+			    bool center = false) {
+		if (!m_writeFactory || !m_textBrush || text.empty())
+			return;
+		IDWriteTextFormat *format = nullptr;
+		if (FAILED(m_writeFactory->CreateTextFormat(L"Segoe UI", nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
+			DWRITE_FONT_STRETCH_NORMAL, fontSize, L"en-us", &format)) || !format)
+			return;
+		format->SetWordWrapping(wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
+		format->SetTextAlignment(center ? DWRITE_TEXT_ALIGNMENT_CENTER : DWRITE_TEXT_ALIGNMENT_LEADING);
+		format->SetParagraphAlignment(center ? DWRITE_PARAGRAPH_ALIGNMENT_CENTER : DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+		m_textBrush->SetColor(color);
+		m_textBrush->SetOpacity(opacity);
+		m_bitmapRenderTarget->DrawTextW(text.c_str(), static_cast<UINT32>(text.size()), format, rect,
+					       m_textBrush);
+		format->Release();
+	};
+	drawText(L"NTCHFF OVERLAY", 10.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+		 D2D1::RectF(textLeft, 11.0f, right, 26.0f), ColorFromRgb(0xA5ADB3), false);
+	drawText(title, titleSize, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+		 D2D1::RectF(textLeft, titleTop, right, titleTop + titleHeight), textColor);
+	if (showChips) {
+		auto chip = [&](float x, float y, const std::wstring &key, float w, const std::wstring &label) {
+			const auto cr = D2D1::RectF(x, y, x + w, y + 23.0f);
+			rounded(cr, 4.0f, ColorFromRgb(0x353535));
+			rounded(cr, 4.0f, ColorFromRgb(0x505050), true);
+			drawText(key, 12.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, cr, textColor, false, true);
+			drawText(label, 12.0f, DWRITE_FONT_WEIGHT_NORMAL,
+				 D2D1::RectF(x + w + 7.0f, y + 3.0f, right, y + 23.0f), labelColor, false);
+		};
+		chip(textLeft, bodyTop, viewKey, viewChipWidth, viewLabel);
+		chip(chipsOnOneLine ? textLeft + viewGroupWidth + 14.0f : textLeft,
+		     chipsOnOneLine ? bodyTop : bodyTop + 30.0f, deleteKey, deleteChipWidth, deleteLabel);
+	} else {
+		drawText(body, TOAST_FONT_SIZE, DWRITE_FONT_WEIGHT_NORMAL,
+			 D2D1::RectF(textLeft, bodyTop, right, bottom - TOAST_PAD_Y), labelColor);
+	}
 	HRESULT hr = m_bitmapRenderTarget->EndDraw();
 	if (FAILED(hr)) {
 		DiscardDeviceResources();

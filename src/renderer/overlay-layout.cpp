@@ -4,10 +4,10 @@
 #include <algorithm>
 
 // --- Layout constants (at 100% scale) ---
-const int BASE_WIDTH_HORIZONTAL = 490;
-const int BASE_HEIGHT_HORIZONTAL = 140;
-const int BASE_WIDTH_VERTICAL = 180;
-const int BASE_HEIGHT_VERTICAL = 390;
+const int BASE_WIDTH_HORIZONTAL = 776;
+const int BASE_HEIGHT_HORIZONTAL = 132;
+const int BASE_WIDTH_VERTICAL = 320;
+const int BASE_HEIGHT_VERTICAL = 408;
 
 const int PANEL_WIDTH = 140;
 const int PANEL_HEIGHT = 110;
@@ -192,68 +192,22 @@ void OverlayLayoutManager::CalculateSettingsSize(int &width, int &height) {
 
 void OverlayLayoutManager::CalculateWindowOffset(OverlayPosition position, bool statsVisible,
                                                  const OverlayLayout &layout, int &offsetX, int &offsetY) {
+	(void)layout;
 	offsetX = 0;
-	offsetY = 0;
-
-	// Anchor side follows screen corner so controls stay on-screen.
-	bool settingsOnLeft = (position == OverlayPosition::Right ||
-	                      position == OverlayPosition::TopRight ||
-	                      position == OverlayPosition::BottomRight);
-
-	bool statsAbove = (position == OverlayPosition::Bottom ||
-	                  position == OverlayPosition::BottomLeft ||
-	                  position == OverlayPosition::BottomRight);
-
-	if (settingsOnLeft) {
-		int settingsWidth, settingsHeight;
-		CalculateSettingsSize(settingsWidth, settingsHeight);
-		offsetX = SETTINGS_MARGIN + settingsWidth + SETTINGS_GAP;
-	}
-
-	if (statsAbove && statsVisible) {
-		offsetY = STATS_MARGIN + STATS_HEIGHT + STATS_SPACING;
-	}
+	const bool statsAbove = (position == OverlayPosition::Bottom ||
+	                         position == OverlayPosition::BottomLeft ||
+	                         position == OverlayPosition::BottomRight);
+	offsetY = statsAbove && statsVisible ? STATS_MARGIN + STATS_HEIGHT + STATS_SPACING : 0;
 }
 
 void OverlayLayoutManager::CalculateWindowSize(OverlayPosition position, OverlayOrientation orientation,
-                                              bool statsVisible, const OverlayLayout &layout,
-                                              int &width, int &height) {
-	int baseWidth, baseHeight;
-	CalculateBaseSize(orientation, baseWidth, baseHeight);
-
-	int settingsWidth = 0, settingsHeight = 0;
-	CalculateSettingsSize(settingsWidth, settingsHeight);
-
-	bool settingsOnLeft = (position == OverlayPosition::Right ||
-	                      position == OverlayPosition::TopRight ||
-	                      position == OverlayPosition::BottomRight);
-
-	bool statsAbove = (position == OverlayPosition::Bottom ||
-	                  position == OverlayPosition::BottomLeft ||
-	                  position == OverlayPosition::BottomRight);
-
-	int extraWidthLeft = 0;
-	int extraWidthRight = 0;
-	if (settingsWidth > 0) {
-		if (settingsOnLeft) {
-			extraWidthLeft = SETTINGS_GAP + settingsWidth + SETTINGS_MARGIN;
-		} else {
-			extraWidthRight = SETTINGS_GAP + settingsWidth + SETTINGS_MARGIN;
-		}
-	}
-
-	int extraHeightTop = 0;
-	int extraHeightBottom = 0;
-	if (statsVisible) {
-		if (statsAbove) {
-			extraHeightTop = STATS_SPACING + STATS_HEIGHT + STATS_MARGIN;
-		} else {
-			extraHeightBottom = STATS_SPACING + STATS_HEIGHT + STATS_MARGIN;
-		}
-	}
-
-	width = baseWidth + extraWidthLeft + extraWidthRight;
-	height = baseHeight + extraHeightTop + extraHeightBottom;
+                                               bool statsVisible, const OverlayLayout &layout,
+                                               int &width, int &height) {
+	(void)position;
+	(void)layout;
+	CalculateBaseSize(orientation, width, height);
+	if (statsVisible)
+		height += STATS_SPACING + STATS_HEIGHT + STATS_MARGIN;
 }
 
 void OverlayLayoutManager::CalculateMainOverlayRect(const OverlayLayout &layout, RECT &rect) {
@@ -264,26 +218,14 @@ void OverlayLayoutManager::CalculateMainOverlayRect(const OverlayLayout &layout,
 }
 
 void OverlayLayoutManager::CalculateSettingsRect(OverlayPosition position, const OverlayLayout &layout, RECT &rect) {
-	int settingsWidth, settingsHeight;
-	CalculateSettingsSize(settingsWidth, settingsHeight);
-
-	int marginTop = 8;
-	int gapFromMain = SETTINGS_GAP;
-
-	bool placeOnLeft = (position == OverlayPosition::Right ||
-	                   position == OverlayPosition::TopRight ||
-	                   position == OverlayPosition::BottomRight);
-
-	if (placeOnLeft) {
-		rect.left = SETTINGS_MARGIN;
-		rect.top = layout.offsetY + marginTop;
-	} else {
-		rect.left = layout.offsetX + layout.baseWidth + gapFromMain;
-		rect.top = layout.offsetY + marginTop;
-	}
-
-	rect.right = rect.left + settingsWidth;
-	rect.bottom = rect.top + settingsHeight;
+	(void)position;
+	// Both toolbar buttons are inside the main shell in either orientation.
+	const int x = layout.offsetX;
+	const int y = layout.offsetY;
+	if (layout.baseWidth == BASE_WIDTH_HORIZONTAL)
+		rect = {x + 570, y + 12, x + 764, y + 120};
+	else
+		rect = {x + 12, y + 336, x + 308, y + 396};
 }
 
 void OverlayLayoutManager::CalculateStatsRect(OverlayPosition position, OverlayOrientation orientation,
@@ -315,67 +257,30 @@ void OverlayLayoutManager::CalculateStatsRect(OverlayPosition position, OverlayO
 }
 
 void OverlayLayoutManager::CalculatePanelRects(OverlayOrientation orientation, const OverlayLayout &layout) {
-	RECT &recRect = const_cast<OverlayLayout&>(layout).recordingPanelRect;
-	RECT &repRect = const_cast<OverlayLayout&>(layout).replayPanelRect;
-	RECT &buttonsRect = const_cast<OverlayLayout&>(layout).buttonsContainerRect;
-	RECT &folderRect = const_cast<OverlayLayout&>(layout).recordFolderButtonRect;
-	RECT &obsRect = const_cast<OverlayLayout&>(layout).showOBSButtonRect;
-
+	auto &mutableLayout = const_cast<OverlayLayout &>(layout);
+	const LONG x = layout.offsetX;
+	const LONG y = layout.offsetY;
+	const auto makeRect = [x, y](LONG left, LONG top, LONG right, LONG bottom) {
+		return RECT{x + left, y + top, x + right, y + bottom};
+	};
+	// Replay keeps its original two-part target and room for the preset picker.
+	// All six actions use the same existing hit-test and event handlers.
 	if (orientation == OverlayOrientation::Horizontal) {
-		recRect.left = layout.offsetX + MAIN_MARGIN_H;
-		recRect.top = layout.offsetY + MAIN_MARGIN_V;
-		recRect.right = recRect.left + PANEL_WIDTH;
-		recRect.bottom = recRect.top + PANEL_HEIGHT;
-
-		repRect.left = recRect.right + PANEL_SPACING;
-		repRect.top = recRect.top;
-		repRect.right = repRect.left + PANEL_WIDTH;
-		repRect.bottom = repRect.top + PANEL_HEIGHT;
-
-		buttonsRect.left = repRect.right + PANEL_SPACING;
-		buttonsRect.top = recRect.top;
-		buttonsRect.right = buttonsRect.left + PANEL_WIDTH;
-		buttonsRect.bottom = buttonsRect.top + PANEL_HEIGHT;
+		mutableLayout.recordingPanelRect = makeRect(12, 12, 194, 120);
+		mutableLayout.replayPanelRect = makeRect(204, 12, 386, 120);
+		mutableLayout.recordFolderButtonRect = makeRect(402, 12, 478, 120);
+		mutableLayout.showOBSButtonRect = makeRect(488, 12, 564, 120);
+		mutableLayout.statsButtonRect = makeRect(580, 12, 667, 120);
+		mutableLayout.settingsButtonRect = makeRect(677, 12, 764, 120);
+		mutableLayout.buttonsContainerRect = makeRect(402, 12, 564, 120);
 	} else {
-		recRect.left = layout.offsetX + MAIN_MARGIN_H;
-		recRect.top = layout.offsetY + MAIN_MARGIN_V;
-		recRect.right = recRect.left + PANEL_WIDTH;
-		recRect.bottom = recRect.top + PANEL_HEIGHT;
-
-		repRect.left = recRect.left;
-		repRect.top = recRect.bottom + PANEL_SPACING;
-		repRect.right = repRect.left + PANEL_WIDTH;
-		repRect.bottom = repRect.top + PANEL_HEIGHT;
-
-		buttonsRect.left = recRect.left;
-		buttonsRect.top = repRect.bottom + PANEL_SPACING;
-		buttonsRect.right = buttonsRect.left + PANEL_WIDTH;
-		buttonsRect.bottom = buttonsRect.top + PANEL_HEIGHT;
-	}
-
-	folderRect.left = buttonsRect.left;
-	folderRect.top = buttonsRect.top;
-	folderRect.right = folderRect.left + PANEL_WIDTH;
-	folderRect.bottom = folderRect.top + BUTTON_HEIGHT;
-
-	obsRect.left = buttonsRect.left;
-	obsRect.top = folderRect.bottom + BUTTON_SPACING;
-	obsRect.right = obsRect.left + PANEL_WIDTH;
-	obsRect.bottom = obsRect.top + BUTTON_HEIGHT;
-
-	RECT &settingsBtnRect = const_cast<OverlayLayout&>(layout).settingsButtonRect;
-	RECT &statsBtnRect = const_cast<OverlayLayout&>(layout).statsButtonRect;
-
-	if (layout.settingsRect.right > 0) {
-		settingsBtnRect.left = layout.settingsRect.left + SETTINGS_CONTAINER_PADDING_H;
-		settingsBtnRect.top = layout.settingsRect.top + SETTINGS_CONTAINER_PADDING_V;
-		settingsBtnRect.right = settingsBtnRect.left + SETTINGS_BUTTON_SIZE;
-		settingsBtnRect.bottom = settingsBtnRect.top + SETTINGS_BUTTON_SIZE;
-
-		statsBtnRect.left = settingsBtnRect.right + SETTINGS_BUTTON_SPACING;
-		statsBtnRect.top = settingsBtnRect.top;
-		statsBtnRect.right = statsBtnRect.left + SETTINGS_BUTTON_SIZE;
-		statsBtnRect.bottom = statsBtnRect.top + SETTINGS_BUTTON_SIZE;
+		mutableLayout.recordingPanelRect = makeRect(12, 12, 308, 76);
+		mutableLayout.replayPanelRect = makeRect(12, 86, 308, 196);
+		mutableLayout.recordFolderButtonRect = makeRect(12, 210, 308, 264);
+		mutableLayout.showOBSButtonRect = makeRect(12, 274, 308, 328);
+		mutableLayout.statsButtonRect = makeRect(12, 340, 155, 396);
+		mutableLayout.settingsButtonRect = makeRect(165, 340, 308, 396);
+		mutableLayout.buttonsContainerRect = makeRect(12, 210, 308, 328);
 	}
 }
 
