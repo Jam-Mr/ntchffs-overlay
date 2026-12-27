@@ -171,3 +171,21 @@ if(WIN32 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/data/icons/play.png")
   )
   target_sources(${CMAKE_PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/overlay-icons.rc")
 endif()
+
+# Optional standalone regression executable; uses generated test media only.
+option(OVERLAY_BUILD_TESTS "Build the Windows export regression test" OFF)
+if(WIN32 AND OVERLAY_BUILD_TESTS)
+  add_executable(overlay-export-regression
+    src/tests/export-regression.cpp
+    src/export/overlay-rebuild-preset.cpp
+    src/export/overlay-export-queue.cpp
+    src/trimmer/overlay-trimmer.cpp
+    src/common/overlay-string-utils.cpp
+    src/common/overlay-mp4-box-reader.cpp
+    "${CMAKE_CURRENT_BINARY_DIR}/plugin-support.c"
+  )
+  target_include_directories(overlay-export-regression PRIVATE src/export src/trimmer src/common src/plugin)
+  target_link_libraries(overlay-export-regression PRIVATE
+    OBS::libobs FFmpeg::avcodec FFmpeg::avformat FFmpeg::avutil FFmpeg::swscale FFmpeg::swresample
+  )
+endif()

@@ -479,6 +479,8 @@ private:
 	void PollClipSaveHotkeys();
 	void SyncExportQueueTimer();
 	void PollExportQueue();
+	void HandleExportQueueUpdates();
+	void ReloadGalleryPreservingSelection();
 	void ApplyToastAccentColor();
 	void ApplyToastOptions();
 

@@ -141,9 +141,12 @@ RebuildPreset RebuildPresetFromObsData(obs_data_t *o)
 			}
 		}
 		obs_data_array_release(tracks);
-		if (!p.tracksConfigured && (!p.keepAudioOrdinals.empty() || obs_data_has_user_value(o, "keep_video")))
-			p.tracksConfigured = true;
 	}
+	// An explicit false means the default all-track selection. Only infer legacy
+	// selection when the explicit field was absent.
+	if (!obs_data_has_user_value(o, "tracks_configured"))
+		p.tracksConfigured = !p.keepAudioOrdinals.empty() ||
+				     (obs_data_has_user_value(o, "keep_video") && !p.keepVideoTrack);
 	return Normalize(p);
 }
 

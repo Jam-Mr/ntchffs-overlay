@@ -47,3 +47,18 @@ The win11-stable branch represents the known-good design baseline. Functional fi
 Original project and credits: https://github.com/notch4ff4/ntchffs-overlay
 
 Licensed under GNU GPL v2 or later; see the source notices and LICENSE.
+
+## Export reliability regression tests
+
+The optional regression executable verifies preset round trips, Copy and Reencode, selected/missing tracks, merge, queue persistence and parallel execution, filename collisions, and cancellation before and during export. The Windows x64 build was tested with OBS Studio 32.2.2 dependencies. No personal recordings are required.
+
+    cmake --preset windows-x64 -DOVERLAY_BUILD_TESTS=ON
+    cmake --build --preset windows-x64 --config RelWithDebInfo
+
+Run build_x64/RelWithDebInfo/overlay-export-regression.exe with an MP4 containing one video stream and two audio streams and a new empty output directory. Add the matching OBS bin/64bit directory to PATH so the executable can load OBS and FFmpeg DLLs.
+
+Example fixture (FFmpeg CLI):
+
+    ffmpeg -f lavfi -i testsrc2=size=640x360:rate=30:duration=10 -f lavfi -i sine=frequency=440:duration=10 -f lavfi -i sine=frequency=880:duration=10 -map 0:v -map 1:a -map 2:a -c:v libx264 -g 60 -bf 2 -c:a aac fixture.mp4
+
+A preset explicitly saved with only video selected is preserved, even if it is an old built-in preset: previously corrupted saved selections cannot be reliably distinguished from intentional video-only selections. If a previously saved preset is missing audio, reselect and save the intended audio tracks once.

@@ -46,7 +46,8 @@ class OverlayExportQueue {
 public:
 	using ToastFn = std::function<void(const std::string &utf8)>;
 
-	OverlayExportQueue();
+	// Optional explicit persistence path for isolated tests. Production uses the OBS module config.
+	explicit OverlayExportQueue(std::string persistencePath = {});
 	~OverlayExportQueue();
 
 	void SetMaxParallel(int n);
@@ -82,7 +83,8 @@ public:
 	bool GetMergeProgress(double &outProgress) const;
 
 
-	void Tick();
+	// Returns true when a completed export produced an output.
+	bool Tick();
 
 	void Load();
 	void Save() const;
@@ -96,8 +98,9 @@ private:
 	};
 
 	void DispatchLocked();
-	void HarvestWorkersLocked();
+	bool HarvestWorkersLocked();
 	void PersistLocked() const;
+	char *PersistencePath() const;
 	std::string GenerateJobId() const;
 	OverlayExportOptions OptionsForJob(const ExportQueueJob &job) const;
 	std::wstring BuildOutputPath(const ExportQueueJob &job, bool merge) const;
@@ -113,6 +116,7 @@ private:
 	bool m_mergeActive = false;
 	ToastFn m_toast;
 	std::wstring m_defaultExportFolder;
+	std::string m_persistencePath;
 };
 
 #endif

@@ -142,7 +142,17 @@ RebuildPreset PresetFromData(obs_data_t *o)
 
 } // namespace
 
-OverlayExportQueue::OverlayExportQueue() = default;
+OverlayExportQueue::OverlayExportQueue(std::string persistencePath)
+	: m_persistencePath(std::move(persistencePath))
+{
+}
+
+char *OverlayExportQueue::PersistencePath() const
+{
+	if (!m_persistencePath.empty())
+		return bstrdup(m_persistencePath.c_str());
+	return obs_current_module() ? obs_module_config_path(kQueueFile) : nullptr;
+}
 
 OverlayExportQueue::~OverlayExportQueue()
 {
@@ -190,7 +200,15 @@ ExportQueueMode OverlayExportQueue::GetMode() const
 void OverlayExportQueue::SetBatchPreset(const RebuildPreset &preset)
 {
 	std::lock_guard<std::mutex> lock(m_mutex);
+	if (m_batchRunning || !m_workers.empty() || m_mergeActive)
+		return;
 	m_batchPreset = preset;
+	if (m_mode == ExportQueueMode::Separate) {
+		for (auto &j : m_jobs) {
+			if (j.status != ExportJobStatus::Success && j.status != ExportJobStatus::Running)
+				j.preset = preset;
+		}
+	}
 	PersistLocked();
 }
 
@@ -390,9 +408,7 @@ std::vector<ExportQueueJob> OverlayExportQueue::GetJobs() const
 
 OverlayExportOptions OverlayExportQueue::OptionsForJob(const ExportQueueJob &job) const
 {
-	(void)job;
-
-	OverlayExportOptions o = OverlayExportOptions::FromPreset(m_batchPreset);
+	OverlayExportOptions o = OverlayExportOptions::FromPreset(job.preset);
 	o.useCpuEncoder = true;
 	return o;
 }
@@ -427,7 +443,7 @@ std::wstring OverlayExportQueue::BuildOutputPath(const ExportQueueJob &job, bool
 	if (!folder.empty())
 		CreateDirectoryW(folder.c_str(), nullptr);
 
-	const RebuildPreset &p = m_batchPreset;
+	const RebuildPreset &p = merge ? m_batchPreset : job.preset;
 	std::wstring ext = ExtensionForPreset(p);
 	if (ext.empty())
 		ext = SourceExtension(job.inputPath);
@@ -439,7 +455,16 @@ std::wstring OverlayExportQueue::BuildOutputPath(const ExportQueueJob &job, bool
 		if (base.empty())
 			base = FileStem(job.inputPath);
 	}
-	return folder + L"\\" + base + L"_share" + TimestampSuffix() + ext;
+	const std::wstring stem = folder + L"\\" + base + L"_share" + TimestampSuffix();
+	std::wstring candidate = stem + ext;
+	for (int suffix = 1; ; ++suffix) {
+		const bool reserved = std::any_of(m_jobs.begin(), m_jobs.end(), [&](const ExportQueueJob &j) {
+			return _wcsicmp(j.outputPath.c_str(), candidate.c_str()) == 0;
+		});
+		if (!reserved && GetFileAttributesW(candidate.c_str()) == INVALID_FILE_ATTRIBUTES)
+			return candidate;
+		candidate = stem + L"_" + std::to_wstring(suffix) + ext;
+	}
 }
 
 bool OverlayExportQueue::Start()
@@ -451,6 +476,8 @@ bool OverlayExportQueue::Start()
 		return false;
 
 	for (auto &j : m_jobs) {
+		if (m_mode == ExportQueueMode::Separate)
+			j.preset = m_batchPreset;
 		j.status = ExportJobStatus::Queued;
 		j.errorText.clear();
 		j.progress = 0.0;
@@ -545,13 +572,7 @@ void OverlayExportQueue::ClearCompleted()
 bool OverlayExportQueue::IsBusy() const
 {
 	std::lock_guard<std::mutex> lock(m_mutex);
-	if (m_mergeActive)
-		return true;
-	for (const auto &w : m_workers) {
-		if (w && w->trimmer.GetStatus() == OverlayTrimmer::Status::Trimming)
-			return true;
-	}
-	return false;
+	return m_batchRunning || m_mergeActive || !m_workers.empty();
 }
 
 bool OverlayExportQueue::HasUnfinished() const
@@ -628,8 +649,9 @@ void OverlayExportQueue::Toast(const std::string &utf8) const
 		m_toast(utf8);
 }
 
-void OverlayExportQueue::HarvestWorkersLocked()
+bool OverlayExportQueue::HarvestWorkersLocked()
 {
+	bool completed = false;
 	for (auto it = m_workers.begin(); it != m_workers.end();) {
 		if (!*it) {
 			it = m_workers.erase(it);
@@ -663,6 +685,7 @@ void OverlayExportQueue::HarvestWorkersLocked()
 		const std::string jobId = slot.jobId;
 
 		if (st == OverlayTrimmer::Status::Success) {
+			completed = true;
 			if (merge) {
 				for (auto &j : m_jobs) {
 					if (j.status == ExportJobStatus::Running || j.status == ExportJobStatus::Queued) {
@@ -730,6 +753,7 @@ void OverlayExportQueue::HarvestWorkersLocked()
 		if (!pending)
 			m_batchRunning = false;
 	}
+	return completed;
 }
 
 void OverlayExportQueue::DispatchLocked()
@@ -806,7 +830,7 @@ void OverlayExportQueue::DispatchLocked()
 			next->status = ExportJobStatus::Failed;
 			next->errorText = L"Could not start export worker";
 			Toast("Export failed to start: " + WideToUtf8(next->displayName));
-			break;
+			continue;
 		}
 		next->status = ExportJobStatus::Running;
 		next->outputPath = outPath;
@@ -816,12 +840,24 @@ void OverlayExportQueue::DispatchLocked()
 	}
 }
 
-void OverlayExportQueue::Tick()
+bool OverlayExportQueue::Tick()
 {
 	std::lock_guard<std::mutex> lock(m_mutex);
-	HarvestWorkersLocked();
+	if (!m_batchRunning && !m_mergeActive && m_workers.empty())
+		return false;
+	std::vector<ExportJobStatus> before;
+	for (const auto &j : m_jobs)
+		before.push_back(j.status);
+	const bool completed = HarvestWorkersLocked();
 	DispatchLocked();
-	PersistLocked();
+	// Progress is transient, so don't rewrite the queue JSON on every UI frame.
+	for (size_t i = 0; i < m_jobs.size(); ++i) {
+		if (before[i] != m_jobs[i].status) {
+			PersistLocked();
+			break;
+		}
+	}
+	return completed;
 }
 
 void OverlayExportQueue::PersistLocked() const
@@ -831,7 +867,7 @@ void OverlayExportQueue::PersistLocked() const
 		return;
 	}
 
-	char *path = obs_module_config_path(kQueueFile);
+	char *path = PersistencePath();
 	if (!path)
 		return;
 
@@ -896,7 +932,7 @@ void OverlayExportQueue::Load()
 	m_batchRunning = false;
 	m_mergeActive = false;
 
-	char *path = obs_module_config_path(kQueueFile);
+	char *path = PersistencePath();
 	if (!path)
 		return;
 	obs_data_t *root = obs_data_create_from_json_file_safe(path, "bak");
@@ -965,10 +1001,14 @@ void OverlayExportQueue::Load()
 
 void OverlayExportQueue::ClearPersistence() const
 {
-	char *path = obs_module_config_path(kQueueFile);
+	char *path = PersistencePath();
 	if (!path)
 		return;
-	DeleteFileA(path);
+	const std::wstring file = Utf8ToWide(path);
+	DeleteFileW(file.c_str());
+	// A safe-load fallback must not resurrect a cleared queue.
+	DeleteFileW((file + L".bak").c_str());
+	DeleteFileW((file + L".tmp").c_str());
 	bfree(path);
 }
 

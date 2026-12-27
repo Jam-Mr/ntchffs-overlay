@@ -1007,18 +1007,47 @@ void OverlayRenderer::SyncExportQueueTimer()
 	}
 }
 
+void OverlayRenderer::ReloadGalleryPreservingSelection()
+{
+	if (!m_galleryOpen)
+		return;
+	std::wstring previousPath;
+	if (const GalleryItem *item = m_gallery.GetItem(m_gallerySelectedIndex))
+		previousPath = item->path;
+	m_gallery.ReloadCurrent();
+	m_gallerySelectedIndex = -1;
+	const auto &items = m_gallery.GetItems();
+	for (size_t i = 0; i < items.size(); ++i) {
+		if (!previousPath.empty() && _wcsicmp(items[i].path.c_str(), previousPath.c_str()) == 0) {
+			m_gallerySelectedIndex = static_cast<int>(i);
+			break;
+		}
+	}
+	// Keep the current decoder, playback and trim state when the source still exists.
+	if (!previousPath.empty() && m_gallerySelectedIndex < 0) {
+		m_videoPlayer.Close();
+		m_galleryTrimIn = m_galleryTrimOut = 0.0;
+		m_galleryTrimUserSet = false;
+	}
+}
+
+void OverlayRenderer::HandleExportQueueUpdates()
+{
+	if (m_exportInfraReady && m_exportQueue.Tick())
+		ReloadGalleryPreservingSelection();
+	SyncExportQueueTimer();
+}
+
 void OverlayRenderer::PollExportQueue()
 {
-	if (m_exportInfraReady)
-		m_exportQueue.Tick();
-	SyncExportQueueTimer();
+	HandleExportQueueUpdates();
+	if (IsVisible() && m_galleryOpen)
+		Render();
 }
 
 void OverlayRenderer::UpdateStatus()
 {
-	if (m_exportInfraReady)
-		m_exportQueue.Tick();
-	SyncExportQueueTimer();
+	HandleExportQueueUpdates();
 
 	m_stateManager.UpdateStatus(m_state);
 	UpdateAutoHide();
@@ -2625,13 +2654,15 @@ void OverlayRenderer::EnsureExportInfrastructure()
 	}
 	m_rebuildDraft = m_rebuildPresets.GetSelectedOrDefault();
 	m_setExportMaxParallel = m_rebuildPresets.maxParallel;
+	// Load the saved queue before touching its settings: SetBatchPreset persists.
+	m_exportQueue.Load();
 	m_exportQueue.SetMaxParallel(m_setExportMaxParallel);
-	m_exportQueue.SetBatchPreset(m_rebuildDraft);
+	if (m_exportQueue.IsEmpty())
+		m_exportQueue.SetBatchPreset(m_rebuildDraft);
 	m_exportQueue.SetToastHandler([this](const std::string &utf8) {
 		if (m_setToastExport)
 			overlay_runtime_show_toast(utf8.c_str(), 5000);
 	});
-	m_exportQueue.Load();
 	m_exportInfraReady = true;
 }
 
@@ -3652,7 +3683,6 @@ void OverlayRenderer::RenderGallery()
 
 	EnsureExportInfrastructure();
 	SyncExportQueueFolder();
-	m_exportQueue.Tick();
 	SyncExportQueueTimer();
 
 	const int srcW = m_videoPlayer.GetSourceWidth();
@@ -4110,8 +4140,9 @@ void OverlayRenderer::RenderGalleryList(const RECT &listRect, int itemHeight, in
 	int itemsAreaBottom = listRect.bottom - 34;
 	int itemsAreaHeight = itemsAreaBottom - listRect.top;
 	int itemsPerPage = std::max(1, itemsAreaHeight / itemHeight);
-	int startIndex = m_galleryPage * itemsPerPage;
 	const std::vector<GalleryItem> &items = m_gallery.GetItems();
+	m_galleryPage = std::clamp(m_galleryPage, 0, std::max(0, (static_cast<int>(items.size()) - 1) / itemsPerPage));
+	int startIndex = m_galleryPage * itemsPerPage;
 
 	DrawRoundedRectangle(listRect, 12.0f, D2D1::ColorF(0x292929, 1.0f));
 
@@ -7254,6 +7285,7 @@ void OverlayRenderer::HandleGalleryClick(int x, int y)
 				if (!m_rebuildDraft.id.empty()) {
 					m_rebuildPresets.Remove(m_rebuildDraft.id);
 					m_rebuildDraft = m_rebuildPresets.GetSelectedOrDefault();
+					ApplyDraftTracksToExportUi();
 					PersistRebuildPresets();
 				}
 				Render();

@@ -66,7 +66,7 @@ struct AvCloser {
 	~AvCloser()
 	{
 		if (out) {
-			av_write_trailer(out);
+			// Trailer is written and checked only on a successful remux.
 			if (out_opened && !(out->oformat->flags & AVFMT_NOFILE)) {
 				avio_closep(&out->pb);
 			}
@@ -977,9 +977,7 @@ static bool transcode_trim_mp4(const std::wstring &inputPath, const std::wstring
 // --- Stream-copy trim/remux ---
 static std::vector<int> resolve_stream_keep(const std::wstring &inputPath, const OverlayExportOptions &options)
 {
-	if (!options.streamIndicesToKeep.empty())
-		return options.streamIndicesToKeep;
-	if (!options.tracksConfigured)
+	if (!options.tracksConfigured && options.streamIndicesToKeep.empty())
 		return {};
 
 	std::vector<int> keep;
@@ -1001,6 +999,13 @@ static std::vector<int> resolve_stream_keep(const std::wstring &inputPath, const
 		if (!st || !st->codecpar)
 			continue;
 		const auto t = st->codecpar->codec_type;
+		if (!options.streamIndicesToKeep.empty()) {
+			if ((t == AVMEDIA_TYPE_VIDEO || t == AVMEDIA_TYPE_AUDIO) &&
+			    std::find(options.streamIndicesToKeep.begin(), options.streamIndicesToKeep.end(),
+				      static_cast<int>(i)) != options.streamIndicesToKeep.end())
+				keep.push_back(static_cast<int>(i));
+			continue;
+		}
 		if (t == AVMEDIA_TYPE_VIDEO) {
 			if (options.keepVideoTrack)
 				keep.push_back(static_cast<int>(i));
@@ -1285,7 +1290,8 @@ static bool remux_trim(const std::wstring &inputPath, const std::wstring &output
 
 		const int in_idx = pkt.stream_index;
 		if (in_idx < 0 || in_idx >= static_cast<int>(ifmt->nb_streams) ||
-		    stream_mapping[static_cast<size_t>(in_idx)] < 0) {
+		    stream_mapping[static_cast<size_t>(in_idx)] < 0 ||
+		    stream_done[static_cast<size_t>(in_idx)]) {
 			av_packet_unref(&pkt);
 			continue;
 		}
@@ -1392,15 +1398,26 @@ static bool remux_trim(const std::wstring &inputPath, const std::wstring &output
 		}
 	}
 
-	if (!wrote_any && cancelRequested.load()) {
+	if (cancelRequested.load()) {
 		outError = L"Cancelled";
 		return false;
 	}
-
-	if (!outError.empty()) {
+	if (ret < 0 && ret != AVERROR_EOF) {
+		set_err(outError, L"FFmpeg: read failed: ", ret);
 		return false;
 	}
+	if (!wrote_any) {
+		outError = L"No packets in selected range";
+		return false;
+	}
+	if (!outError.empty())
+		return false;
 
+	ret = av_write_trailer(ofmt);
+	if (ret < 0) {
+		set_err(outError, L"FFmpeg: av_write_trailer failed: ", ret);
+		return false;
+	}
 	progress.store(1.0);
 	return true;
 }
@@ -2355,11 +2372,9 @@ static bool export_one(const std::wstring &inputPath, const std::wstring &output
 	}
 
 	std::vector<int> streams = resolve_stream_keep(inputPath, options);
-	if (options.tracksConfigured && streams.empty() && options.streamIndicesToKeep.empty()) {
-		if (!options.keepVideoTrack && options.keepAudioOrdinals.empty()) {
-			outError = L"No tracks selected";
-			return false;
-		}
+	if ((options.tracksConfigured || !options.streamIndicesToKeep.empty()) && streams.empty()) {
+		outError = L"No tracks selected or selected tracks are missing";
+		return false;
 	}
 
 	if (options.mode == RebuildMode::Copy) {
@@ -2474,8 +2489,8 @@ static bool merge_export_run(const std::vector<OverlayExportSegment> &segments, 
 		copyOpts.mode = RebuildMode::Copy;
 		copyOpts.streamIndicesToKeep = resolve_stream_keep(seg.inputPath, options);
 		copyOpts.tracksConfigured = false;
-		if (options.tracksConfigured && copyOpts.streamIndicesToKeep.empty() &&
-		    !options.keepVideoTrack && options.keepAudioOrdinals.empty()) {
+		if ((options.tracksConfigured || !options.streamIndicesToKeep.empty()) &&
+		    copyOpts.streamIndicesToKeep.empty()) {
 			outError = L"Merge segment " + std::to_wstring(i + 1) + L": no tracks selected";
 			DeleteFileW(temp.c_str());
 			for (const auto &t : temps)
@@ -2541,19 +2556,99 @@ static bool merge_export_run(const std::vector<OverlayExportSegment> &segments, 
 	return ok;
 }
 
+// Stage output in an exclusively created sibling directory. Never overwrite an
+// existing clip; the final file becomes visible only after a successful export.
+namespace {
+class ExportOutput {
+public:
+	explicit ExportOutput(const std::wstring &target) : m_target(target)
+	{
+		if (target.empty() || GetFileAttributesW(target.c_str()) != INVALID_FILE_ATTRIBUTES)
+			return;
+		static std::atomic<unsigned long> sequence{0};
+		const size_t slash = target.find_last_of(L"\\/");
+		const std::wstring parent = slash == std::wstring::npos ? L"" : target.substr(0, slash + 1);
+		const std::wstring leaf = slash == std::wstring::npos ? target : target.substr(slash + 1);
+		if (leaf.empty())
+			return;
+		for (int attempt = 0; attempt < 32; ++attempt) {
+			const std::wstring candidate = parent + L".overlay-export-" +
+				std::to_wstring(GetCurrentProcessId()) + L"-" +
+				std::to_wstring(GetTickCount64()) + L"-" + std::to_wstring(sequence++);
+			if (CreateDirectoryW(candidate.c_str(), nullptr)) {
+				m_dir = candidate;
+				m_temp = m_dir + L"\\" + leaf;
+				break;
+			}
+			if (GetLastError() != ERROR_ALREADY_EXISTS)
+				break;
+		}
+	}
+	~ExportOutput()
+	{
+		if (!m_temp.empty())
+			DeleteFileW(m_temp.c_str());
+		if (!m_dir.empty())
+			RemoveDirectoryW(m_dir.c_str());
+	}
+	const std::wstring &Path() const { return m_temp; }
+	bool Commit(std::wstring &error)
+	{
+		if (m_temp.empty() || !MoveFileW(m_temp.c_str(), m_target.c_str())) {
+			error = L"Could not publish export (destination exists or is inaccessible)";
+			return false;
+		}
+		m_temp.clear();
+		return true;
+	}
+private:
+	std::wstring m_target, m_dir, m_temp;
+};
+} // namespace
+
 bool overlay_export_run(const std::wstring &inputPath, const std::wstring &outputPath, double startSeconds,
 			double endSeconds, const OverlayExportOptions &options, std::atomic<bool> &cancelRequested,
 			std::atomic<double> &progress, std::wstring &outError)
 {
-	return export_one(inputPath, outputPath, startSeconds, endSeconds, options, cancelRequested, progress,
-			  outError);
+	if (cancelRequested.load()) {
+		outError = L"Cancelled";
+		return false;
+	}
+	ExportOutput output(outputPath);
+	if (output.Path().empty()) {
+		outError = L"Output already exists or cannot be created";
+		return false;
+	}
+	if (!export_one(inputPath, output.Path(), startSeconds, endSeconds, options, cancelRequested, progress,
+			outError))
+		return false;
+	if (cancelRequested.load()) {
+		outError = L"Cancelled";
+		return false;
+	}
+	return output.Commit(outError);
 }
 
 bool overlay_export_merge_run(const std::vector<OverlayExportSegment> &segments, const std::wstring &outputPath,
 			      const OverlayExportOptions &options, std::atomic<bool> &cancelRequested,
 			      std::atomic<double> &progress, std::wstring &outError)
 {
-	return merge_export_run(segments, outputPath, options, cancelRequested, progress, outError);
+	if (cancelRequested.load()) {
+		outError = L"Cancelled";
+		return false;
+	}
+	ExportOutput output(outputPath);
+	if (output.Path().empty()) {
+		outError = L"Output already exists or cannot be created";
+		return false;
+	}
+	if (!merge_export_run(segments, output.Path(), options, cancelRequested, progress, outError))
+		return false;
+	if (cancelRequested.load()) {
+		outError = L"Cancelled";
+		return false;
+	}
+	return output.Commit(outError);
 }
 
 bool overlay_replay_lossless_trim(const std::wstring &inputPath, const std::wstring &outputPath,
@@ -2614,7 +2709,9 @@ OverlayTrimmer::~OverlayTrimmer()
 
 void OverlayTrimmer::Reset()
 {
-	if (m_status.load() != Status::Trimming && m_worker.joinable()) {
+	if (m_worker.joinable()) {
+		if (m_status.load() == Status::Trimming)
+			m_cancelRequested.store(true);
 		m_worker.join();
 	}
 	m_lastError.clear();
@@ -2656,6 +2753,8 @@ bool OverlayTrimmer::BeginWorker()
 		m_worker.join();
 	}
 	Reset();
+	// Reset cancellation before starting a worker, not inside the new thread.
+	m_cancelRequested.store(false);
 	m_status.store(Status::Trimming);
 	return true;
 }
@@ -2718,7 +2817,6 @@ bool OverlayTrimmer::StartTranscode(const std::wstring &inputPath, const std::ws
 void OverlayTrimmer::RunTrim(const std::wstring &inputPath, const std::wstring &outputPath, double startSeconds,
 			     double endSeconds)
 {
-	m_cancelRequested.store(false);
 	m_progress.store(0.0);
 	m_exportTotalDuration = (endSeconds > startSeconds) ? (endSeconds - startSeconds) : 0.0;
 
@@ -2762,7 +2860,6 @@ void OverlayTrimmer::RunRebuildExport(const std::wstring &inputPath, const std::
 		return;
 	}
 
-	m_cancelRequested.store(false);
 	m_progress.store(0.0);
 	m_exportTotalDuration = (endSeconds > startSeconds) ? (endSeconds - startSeconds) : 0.0;
 
@@ -2794,7 +2891,6 @@ void OverlayTrimmer::RunMergeExport(std::vector<OverlayExportSegment> segments, 
 		m_status.store(Status::Error);
 		return;
 	}
-	m_cancelRequested.store(false);
 	m_progress.store(0.0);
 	m_exportTotalDuration = 0.0;
 	for (const auto &s : segments) {
@@ -2819,7 +2915,6 @@ void OverlayTrimmer::RunTranscode(const std::wstring &inputPath, const std::wstr
 {
 	UNUSED_PARAMETER(crf);
 
-	m_cancelRequested.store(false);
 	m_progress.store(0.0);
 	m_exportTotalDuration = 0.0;
 
